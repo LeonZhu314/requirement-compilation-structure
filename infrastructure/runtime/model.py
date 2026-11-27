@@ -1,16 +1,25 @@
 """Native Chat Completions transport and a deterministic offline client."""
 
+import asyncio
 from collections import deque
 from copy import deepcopy
 from typing import Protocol
 
-from openai import AsyncOpenAI, OpenAIError
+from openai import APIConnectionError, AsyncOpenAI, OpenAIError
 
 from .messages import Message, ModelResponse, ToolCall, Usage
 
 
 class ProviderError(RuntimeError):
     """Terminal transport or provider protocol error; never a file-repair observation."""
+
+
+def retryable(error):
+    """Deadline, connection failures, throttling and server errors are retried; client errors are not."""
+    if isinstance(error, (asyncio.TimeoutError, APIConnectionError)):
+        return True
+    status = getattr(error, 'status_code', None) or 0
+    return status in {408, 409, 429} or status >= 500
 
 
 class ModelClient(Protocol):
@@ -43,8 +52,9 @@ class OpenAIModel:
         self.settings = settings
         if client is None and not settings.api_key:
             raise ValueError('OPENAI_API_KEY is required to contact the provider')
+        # Retries happen in respond(), each attempt under its own deadline.
         self.client = client or AsyncOpenAI(api_key=settings.api_key, base_url=settings.base_url,
-            timeout=settings.timeout_seconds, max_retries=settings.max_retries)
+            timeout=settings.timeout_seconds, max_retries=0)
 
     async def respond(self, messages, tools):
         cfg = self.settings
@@ -62,14 +72,27 @@ class OpenAIModel:
                     arguments['reasoning_effort'] = reasoning
             else:
                 arguments['reasoning_effort'] = reasoning
-        try:
-            raw_response = await self.client.chat.completions.with_raw_response.create(**arguments)
-            response = raw_response.parse()
-            retries = getattr(raw_response, 'retries_taken', 0) or 0
-        except OpenAIError as error:
-            # SDK exception text can contain credentials, URLs or response bodies.
-            status = getattr(error, 'status_code', None)
-            raise ProviderError(f'{type(error).__name__} (status={status}); check endpoint, credentials and native-tool support') from None
+        retries = 0
+        while True:
+            try:
+                # The SDK timeout bounds each read, not the request: a relay that keeps the connection
+                # open with blank lines left one real request waiting four hours. The deadline bounds
+                # the whole attempt; a stuck attempt is abandoned and retried.
+                raw_response = await asyncio.wait_for(
+                    self.client.chat.completions.with_raw_response.create(**arguments), cfg.timeout_seconds)
+                response = raw_response.parse()
+                retries += getattr(raw_response, 'retries_taken', 0) or 0
+                break
+            except (asyncio.TimeoutError, OpenAIError) as error:
+                status = getattr(error, 'status_code', None)
+                if retryable(error) and retries < cfg.max_retries:
+                    retries += 1
+                    await asyncio.sleep(min(2 ** retries, 30))
+                    continue
+                # SDK exception text can contain credentials, URLs or response bodies.
+                name = 'DeadlineExceeded' if isinstance(error, asyncio.TimeoutError) else type(error).__name__
+                raise ProviderError(f'{name} (status={status}, attempts={retries + 1}); check endpoint, credentials '
+                    'and native-tool support') from None
         try:
             choice = response.choices[0]
             message = choice.message

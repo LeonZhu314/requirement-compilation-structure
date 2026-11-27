@@ -42,6 +42,7 @@ class AcceptanceSettings:
     workers: int = 1                # Parallel Playwright workers, as external evaluators run their tests.
     finish_on_pass: bool = False    # A passing, complete run_acceptance_tests ends the agent's work turn.
     visual_feedback: bool = False   # A passing run_acceptance_tests first returns, once, the visual differences.
+    parallel_repair: bool = False   # Host splits a failing round's repairs among parallel sessions (see profile).
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,9 @@ class Profile:
     # Reference images: "describe" gives their text description only, "attach" also gives the
     # images themselves at the start of the conversation.
     reference_images: str = 'describe'
+    # From this many scenarios the task tells the lead to write the application with delegate_tasks
+    # (and reminds it once). 0: never; the tool stays available to the lead.
+    delegation_scenarios: int = 0
 
 
 def _keys(data, allowed, label):
@@ -149,7 +153,7 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
     _keys(instructions, {'role', 'workflow'}, 'instructions')
     loop = data.get('loop', {})
     _keys(loop, {'max_requests', 'max_context_bytes', 'max_tools_per_response', 'compact_ratio', 'observation_chars',
-        'prune_min_bytes', 'observation_window', 'context_ceiling_bytes'}, 'loop')
+        'prune_min_bytes', 'observation_window', 'context_ceiling_bytes', 'delegation_scenarios'}, 'loop')
     capabilities = data.get('capabilities', {})
     _keys(capabilities, {'native_tools', 'streaming', 'images', 'prompt_cache'}, 'capabilities')
     if any(type(v) is not bool for v in capabilities.values()):
@@ -230,7 +234,7 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
     _keys(acceptance, {f.name for f in fields(AcceptanceSettings)}, 'acceptance')
     acceptance = {**vars(AcceptanceSettings()), **acceptance}
     if any(type(acceptance[key]) is not bool for key in ('external_tests', 'generate', 'clean_install', 'finish_on_pass',
-            'visual_feedback')):
+            'visual_feedback', 'parallel_repair')):
         raise ValueError('acceptance external_tests/generate/clean_install must be booleans')
     if acceptance['visual'] not in {'off', 'report', 'require'}:
         raise ValueError('acceptance.visual must be off, report or require')
@@ -251,4 +255,5 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
         BudgetSettings(**budget), AcceptanceSettings(**acceptance), skills,
         _positive(loop.get('prune_min_bytes', 24000), 'prune_min_bytes', zero=True),
         _positive(loop.get('observation_window', 0), 'observation_window', zero=True),
-        _positive(loop.get('context_ceiling_bytes', 0), 'context_ceiling_bytes', zero=True), reference_images)
+        _positive(loop.get('context_ceiling_bytes', 0), 'context_ceiling_bytes', zero=True), reference_images,
+        _positive(loop.get('delegation_scenarios', 0), 'delegation_scenarios', zero=True))

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 
@@ -49,6 +50,38 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
                 await model.respond([Message('user', 'Task')], [])
             self.assertIn('401', str(caught.exception))
             self.assertNotIn('secret-key', str(caught.exception))
+        finally:
+            await model.aclose()
+
+    async def test_stuck_request_is_abandoned_at_the_deadline_and_retried(self):
+        calls = []
+        async def handle(request):
+            calls.append(request)
+            if len(calls) == 1:
+                await asyncio.sleep(60)  # A relay that never finishes the response.
+            return httpx.Response(200, json={'id': 'r', 'object': 'chat.completion', 'created': 0, 'model': 'm',
+                'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': 'done'}}]})
+        sdk = AsyncOpenAI(api_key='test-only', base_url='https://mock.invalid/v1', max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+        model = OpenAIModel(ModelSettings(timeout_seconds=0.2, max_retries=1), client=sdk)
+        try:
+            result = await asyncio.wait_for(model.respond([Message('user', 'Task')], []), 10)
+            self.assertEqual(result.content, 'done')
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(result.usage.retries, 1)
+        finally:
+            await model.aclose()
+
+    async def test_deadline_without_retries_is_a_provider_error(self):
+        async def handle(request):
+            await asyncio.sleep(60)
+        sdk = AsyncOpenAI(api_key='test-only', base_url='https://mock.invalid/v1', max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+        model = OpenAIModel(ModelSettings(timeout_seconds=0.2, max_retries=0), client=sdk)
+        try:
+            with self.assertRaises(ProviderError) as caught:
+                await asyncio.wait_for(model.respond([Message('user', 'Task')], []), 10)
+            self.assertIn('DeadlineExceeded', str(caught.exception))
         finally:
             await model.aclose()
 

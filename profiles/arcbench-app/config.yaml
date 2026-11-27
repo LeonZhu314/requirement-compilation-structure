@@ -21,8 +21,12 @@ loop:
   max_requests: 0
   # Working window on top of the task message (requirements and reference descriptions stay
   # in it for the whole run), up to the ceiling: the largest request sent to the model.
-  max_context_bytes: 240000
-  context_ceiling_bytes: 360000
+  # Measured on 2026-11-26: the provider accepts requests up to at least 1 MB (263K tokens, about
+  # 3.8 bytes per token). 240/360 KB made the largest site compact every 3 to 5 requests. Raised
+  # moderately: the context only holds what the agent reads (pruning and masking keep it lean);
+  # this only delays compaction on the largest sites, it does not fill the context on small ones.
+  max_context_bytes: 360000
+  context_ceiling_bytes: 540000
   max_tools_per_response: 16
   compact_ratio: 0.8
   observation_chars: 12000
@@ -32,6 +36,10 @@ loop:
   # Observation masking: tool results and written file text older than the latest
   # 10 tool batches become a short placeholder (still retrievable as an artifact).
   observation_window: 10
+  # No delegation announcement (0). v1.29 told the lead to delegate from 20 scenarios: no build got
+  # shorter (15-33 min written alone first, then the slowest sub-agent: 37 min on a 49-scenario site)
+  # and sub-agents made up to 60 % of the requests. delegate_tasks stays available to the lead.
+  delegation_scenarios: 0
 image_mode: fallback
 # Reference images reach the agent as text descriptions (attach: the images themselves too).
 reference_images: describe
@@ -86,3 +94,7 @@ acceptance:
   # When run_acceptance_tests passes and every scenario has a test, the agent's turn ends
   # and the host runs the final clean verification (no more polishing by hand).
   finish_on_pass: true
+  # Off: on the 4 real runs of v1.29 the parallel repair sessions mostly re-read the code they did
+  # not know (27 to 177 requests, 1 to 5 files changed, most sessions ending at their request
+  # limit), and 7 sessions chased one shared cause the lead fixes in one step. The lead repairs.
+  parallel_repair: false

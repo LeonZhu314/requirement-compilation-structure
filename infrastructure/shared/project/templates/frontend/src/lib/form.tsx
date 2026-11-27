@@ -1,4 +1,4 @@
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 
 // Form controls whose accessible name is exactly their label, so users, screen
 // readers and tests find "Username" as the textbox named "Username". Pass the
@@ -22,14 +22,37 @@ function Described({ id, error, hint }: { id: string; error?: string; hint?: Rea
 const describedBy = (id: string, error?: string, hint?: ReactNode) =>
   [error ? `${id}-error` : "", hint ? `${id}-hint` : ""].filter(Boolean).join(" ") || undefined;
 
-/** Text, email, date or password input (set type); a password input is found by its label. */
+/** Text, email, date or password input (set type); a password input is found by its label. The
+ *  placeholder is the label too (tests find fields by either), unless the requirement gives another. */
 export function TextField({ label, error, hint, className, ...input }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
   return (
     <div>
       <label htmlFor={id} className="block font-medium">{label}</label>
-      <input id={id} type="text" aria-invalid={error ? true : undefined} aria-describedby={describedBy(id, error, hint)}
-        className={className ?? control} {...input} />
+      <input id={id} type="text" placeholder={label} aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(id, error, hint)} className={className ?? control} {...input} />
+      <Described id={id} error={error} hint={hint} />
+    </div>
+  );
+}
+
+/** A real <input type="password"> named by its label (tests check its type attribute). With `toggle`, a button
+ *  named toggle.show ("Show password") switches it to type text and becomes toggle.hide, with aria-pressed. */
+export function PasswordField({ label, error, hint, toggle, className, ...input }: FieldProps & {
+    toggle?: { show: string; hide: string } } & Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  return (
+    <div>
+      <label htmlFor={id} className="block font-medium">{label}</label>
+      <div className="flex items-center gap-2">
+        <input id={id} type={visible ? "text" : "password"} placeholder={label} aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy(id, error, hint)} className={className ?? control} {...input} />
+        {toggle ? (
+          <button type="button" aria-pressed={visible} onClick={() => setVisible(!visible)}
+            className="rounded border border-gray-300 px-2 py-1 text-sm">{visible ? toggle.hide : toggle.show}</button>
+        ) : null}
+      </div>
       <Described id={id} error={error} hint={hint} />
     </div>
   );
@@ -55,13 +78,13 @@ export function SelectField({ label, error, hint, options, className, ...select 
   );
 }
 
-/** A radiogroup named by its label, with one radio per option named by the option label. */
+/** A <fieldset> (role group) named by its <legend>, with one radio per option named by the option label. */
 export function RadioGroup({ label, name, value, onChange, options, error, className }: FieldProps & {
     name: string; value: string; onChange: (value: string) => void; options: readonly Option[]; className?: string }) {
   const id = useId();
   return (
-    <div role="radiogroup" aria-labelledby={id} className={className}>
-      <span id={id} className="block font-medium">{label}</span>
+    <fieldset className={className}>
+      <legend className="block font-medium">{label}</legend>
       {options.map(option => (
         <label key={optionValue(option)} className="mr-4 inline-flex items-center gap-1">
           <input type="radio" name={name} value={optionValue(option)} checked={value === optionValue(option)}
@@ -70,7 +93,7 @@ export function RadioGroup({ label, name, value, onChange, options, error, class
         </label>
       ))}
       <Described id={id} error={error} />
-    </div>
+    </fieldset>
   );
 }
 

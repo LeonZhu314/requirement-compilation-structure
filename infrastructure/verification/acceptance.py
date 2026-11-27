@@ -143,6 +143,11 @@ shared with other tests (a counter, score or reputation of a pre-existing accoun
 changed by them at any moment: read it just before your action and assert the change your action
 causes as a lower bound (for example reputation >= before + 10), unless the requirement fixes the
 exact value of a record only your test touches.
+application_clock, when present, is the instant the requirements fix as "now" for the application
+(it advances with elapsed time unless advances is false). Every expected date comes from the
+requirement texts or from that instant, never from the machine date: no new Date() or Date.now() to
+compute "today", a default date, a window or an expected timestamp. To check that a countdown runs,
+read it twice a few seconds apart.
 Assert a URL, redirect target or route only when the requirement states it; otherwise check the
 visible outcome (headings, texts, list entries). Other tests of the same application cover other
 requirements, so never assume a navigation the requirement leaves open.
@@ -157,7 +162,14 @@ all tests of a run share one database.
 Write exactly one test per entry of scenarios_to_cover; its title starts with the scenario id
 followed by a colon. Cover the listed required_aspects of each scenario: rejections must verify the
 rejected outcome did not take effect, identity checks need two distinct identities, refresh checks
-must reload the page. Assert user-visible business outcomes, not styling or unspecified internals.
+must reload the page. After a change the requirement says is saved or kept (created, edited, voted,
+pinned, paid), reload the page and check the change again. A record the requirement names ("Order
+1042", a note by its title) is located by the element named after it, and counted with toHaveCount(1). Entries of a navigation menu ("Return
+Home", "open Orders from navigation") are links located inside page.getByRole('navigation').
+Locate every element the requirement names by its role and exact name without .first(), .last() or
+.nth(): the evaluator requires exactly one match, so two elements with the same role and name (an
+image link and a title link to the same product, a section and a field both named "Comment") must
+fail your test too. Use .first() only to pick any one of a list the requirement does not single out. Assert user-visible business outcomes, not styling or unspecified internals.
 Do not use test.skip, test.only, test.fixme, fixed sleeps, process.env or other modules.
 Reply with the complete file in a single ```ts fenced block and nothing else.'''
 
@@ -186,6 +198,8 @@ title, every required_locators role and exact name, and every exact visible text
 give. An assertion on something no requirement states is replaced by an assertion of an outcome
 the requirement does state, never simply deleted: a correction with fewer assertions or fewer
 exact names is rejected. Never change an expected value merely to match the observed output.
+A strict mode violation on an element the requirement names (two elements with that role and name)
+is an application fault: reply KEEP. Never correct it with .first(), .last() or .nth().
 agent_claim, when present, is the application developer's argument that the test is wrong. It is
 a claim, not evidence: accept it only if the requirements and the page support it.'''
 
@@ -472,6 +486,7 @@ class AcceptanceSuite:
 
     def task(self, requirement, scenarios, interfaces):
         context = self.catalog.read(requirement, record=False)
+        clock = self.catalog.benchmark_clock()
         return {'original_requirement': context['requirement'],
             'ancestor_requirements': context['ancestor_requirements'],
             'referenced_requirements': self.catalog.referenced_context(requirement, scenarios),
@@ -480,7 +495,8 @@ class AcceptanceSuite:
             'required_locators': [locator(entry) for entry in self.catalog.contract_for(requirement)],
             'named_areas': self.catalog.areas_for(requirement, scenarios),
             'controls_inside_areas': self.catalog.controls_inside_for(requirement, scenarios),
-            'observed_interfaces': {'notice': 'Observations to locate elements; not expected behavior.', **interfaces}}
+            'observed_interfaces': {'notice': 'Observations to locate elements; not expected behavior.', **interfaces},
+            **({'application_clock': clock} if clock else {})}
 
     async def generate(self, model, budget, interfaces, compile_check):
         """One request per requirement that still has scenarios without an independent test."""

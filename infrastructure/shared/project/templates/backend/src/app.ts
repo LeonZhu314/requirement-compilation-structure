@@ -2,6 +2,7 @@ import express from "express";
 import type Database from "better-sqlite3";
 import { registerApis } from "./api/register.js";
 import { apiErrors } from "./lib/http.js";
+import { clockState } from "./lib/clock.js";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -9,6 +10,8 @@ export function createApp(connection?: Database.Database) {
   const app = express();
   app.use(express.json());
   app.get("/api/health", (_request, response) => response.json({ status: "ok" }));
+  // The application clock the browser follows (lib/clock.ts).
+  app.get("/api/clock", (_request, response) => response.json(clockState()));
   if (connection) registerApis(app, connection);
   // Register business routes before this API fallback.
   app.use("/api", (_request, response) => response.status(404).json({ error: "Unknown API route" }));

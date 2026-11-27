@@ -67,7 +67,9 @@ class ToolsAndContextTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_compaction_preserves_user_order_pairs_notes_and_previous_archive_chain(self):
         agent = self.agent
-        agent.loop.profile = replace(agent.profile, max_context_bytes=34000)
+        # A small window over the system prompt and the tool schemas, whatever their current size.
+        fixed = size(agent.state.messages[:1]) + len(json.dumps(agent.tools.schemas()).encode())
+        agent.loop.profile = replace(agent.profile, max_context_bytes=fixed + 14000)
         agent.loop.context.profile = agent.loop.profile
         agent.state.todos = [{'id': 't', 'task': 'Fix ownership', 'status': 'in_progress', 'requirements': []}]
         agent.state.notes['contracts'] = ['GET /notes returns only the signed-in user notes']

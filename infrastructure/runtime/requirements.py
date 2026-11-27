@@ -13,6 +13,21 @@ from infrastructure.requirements.normalize import normalize_requirements
 from infrastructure.utils.paths import relative_path
 
 
+def merge_seed(known, new):
+    """Deep union of two seed documents: lists keep every distinct item, objects merge by key, and
+    a scalar stated differently by two scenarios keeps both values (nothing is silently dropped)."""
+    if isinstance(known, dict) and isinstance(new, dict):
+        result = dict(known)
+        for key, value in new.items():
+            result[key] = merge_seed(result[key], value) if key in result else value
+        return result
+    if isinstance(known, list) and isinstance(new, list):
+        return known + [item for item in new if item not in known]
+    if known == new:
+        return known
+    return {'values_stated_by_different_scenarios': [known, new]}
+
+
 class UniqueLoader(yaml.SafeLoader):
     pass
 
@@ -29,6 +44,24 @@ def _mapping(loader, node, deep=False):
 
 UniqueLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
 REFERENCE = re.compile(r'\\ref\[([^\]]+)\]\(([^)]+)\)')
+SEED_LINE = re.compile(r'^\s*-\s*([^:\n]{3,80}):\s*(\{.*\})\s*$', re.MULTILINE)
+SEED_SOURCE_LINE = re.compile(r'^(\s*-\s*([^:\n]{3,80})):\s*(\{.*\})[ \t]*$', re.MULTILINE)
+
+
+def without_seed_payloads(source):
+    """The requirements text with each "Seed prerequisites" JSON record replaced by a pointer to
+    SEED_DATA.json, which holds them all merged. On the largest site these records were 34 % of
+    the file (41 of 121 KB): without them the whole file fits in the task message, where the agent
+    otherwise re-read requirements one by one for hours as compaction erased them."""
+    def shorten(match):
+        try:
+            data = json.loads(match.group(3))
+        except ValueError:
+            return match.group(0)
+        if not isinstance(data, dict):
+            return match.group(0)
+        return f'{match.group(1)}: (record merged into SEED_DATA.json under "{match.group(2).strip()}")'
+    return SEED_SOURCE_LINE.sub(shorten, source)
 
 
 class RequirementCatalog:
@@ -301,6 +334,30 @@ class RequirementCatalog:
         return [f'{control!r} inside ' + (locator(roles[area]) if area in roles else area_locator(area))
             for control, area in contained_controls(self, found) if control in joined and area in joined]
 
+    def seed_data(self):
+        """Every record the scenarios declare as already existing ("Seed prerequisites ...: - kind:
+        {json}"), merged into one document. Real run: 28 distinct accounts were spread over 27
+        scenarios of one site; the application seeded only some and tests failed on "User not found"."""
+        merged = {}
+        for _, (_, step) in self.steps.items():
+            for value in step.values():
+                if not isinstance(value, str) or 'Seed prerequisites' not in value:
+                    continue
+                for kind, payload in SEED_LINE.findall(value):
+                    try:
+                        data = json.loads(payload)
+                    except ValueError:
+                        continue
+                    if isinstance(data, dict):
+                        merged[kind.strip()] = merge_seed(merged.get(kind.strip(), {}), data)
+        return merged
+
+    def benchmark_clock(self):
+        """The application clock the root requirement states, or None (requirements/clock.py)."""
+        from infrastructure.requirements.clock import benchmark_clock
+        description = self.root.get('description', '') if isinstance(self.root, dict) else ''
+        return benchmark_clock(description.get('text', '') if isinstance(description, dict) else description)
+
     inline = False  # True once the whole source was given in the task message.
 
     def initial_context(self, max_chars=24000):
@@ -332,12 +389,16 @@ class RequirementCatalog:
                     '"..."> otherwise. A name that is a field keeps it as its label. Ignore a phrase that is not a '
                     'part of the page.',
                 'names': areas}
-        self.inline = len(self.source) <= max_chars
+        # Seed records live merged in SEED_DATA.json (written by the host whenever there are any).
+        source = without_seed_payloads(self.source) if self.seed_data() else self.source
+        self.inline = len(source) <= max_chars
         if self.inline:
             self.consulted.update(self.nodes)
-            return {'source_sha256': self.source_sha256, 'original_yaml': self.source, **notices,
+            return {'source_sha256': self.source_sha256, 'original_yaml': source, **notices,
                 'notice': 'original_yaml is the complete requirements file and stays in this message for the whole '
-                    'run: read requirements here, do not fetch them again with read_requirement.'}
+                    'run: read requirements here, do not fetch them again with read_requirement.'
+                    + (' The JSON of each "Seed prerequisites" record is replaced by a pointer: the records are in '
+                        'SEED_DATA.json.' if source != self.source else '')}
         return {'source_sha256': self.source_sha256, 'catalog': self.catalog(), **notices,
             'notice': 'The requirements are too large to stay in the conversation: what you read leaves it after a '
                 'while. Never read them all before writing. Work one top-level section at a time: read it in one call '

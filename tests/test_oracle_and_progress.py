@@ -93,6 +93,22 @@ class OracleTests(unittest.TestCase):
             self.assertIn("'Ask Question' inside getByRole('region', { name: 'Question feed', exact: true })",
                 catalog.controls_inside_for('REQ-4', ['SCN-4-1']))
 
+    def test_roles_stated_in_prose_join_the_contract(self):
+        from infrastructure.requirements.contract import extract
+        self.assertEqual(extract('Personal center menu is a navigation landmark exposing links; Notice is a region '
+            'showing the user.'), [('navigation', 'Personal center menu', ()), ('region', 'Notice', ())])
+
+    def test_seed_prerequisites_of_all_scenarios_are_merged_without_losing_values(self):
+        seeded = {**LINKED, 'children': [*LINKED['children'], {'id': 'REQ-5', 'name': 'Accounts', 'description': 'd',
+            'scenarios': [{'id': f'SCN-5-{index}', 'steps': [{'id': f'ST-5-{index}', 'When': 'w', 'Then': 't',
+                'Given': 'A user.\nSeed prerequisites (prepared before this scenario):\n- verified accounts: '
+                    + json.dumps({'accounts': [{'username': f'user__{index}'}, {'username': 'shared'}],
+                        'limit': index})}]} for index in (1, 2)]}]}
+        with TemporaryDirectory() as tmp:
+            seeds = RequirementCatalog(write_input(Path(tmp), external=False, requirements=seeded)).seed_data()
+            self.assertEqual([a['username'] for a in seeds['verified accounts']['accounts']], ['user__1', 'shared', 'user__2'])
+            self.assertEqual(seeds['verified accounts']['limit'], {'values_stated_by_different_scenarios': [1, 2]})
+
     def test_unannotated_controls_are_buttons_for_the_agent_and_the_generated_tests(self):
         # Hidden tests (real BookStack run): button(page, 'Edit').click() on an "Edit" the requirement
         # gives no role; the application made it a link because "a link opens a page".

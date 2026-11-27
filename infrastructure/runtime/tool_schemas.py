@@ -34,13 +34,14 @@ define('read_files', 'Read several files or line ranges in one call (200 lines p
 define('write_files', 'Create or fully rewrite several application files in one call; every path and permission is '
     'validated before any file is written. Prefer it to consecutive write_file calls.',
     {'files': array(obj({'path': text(), 'content': text()}, ['path', 'content']), 30)}, ['files'])
-define('delegate_tasks', 'Write independent parts of the application in parallel: each task runs in its own '
+define('delegate_tasks', 'Write independent parts of the application in parallel (up to 8 tasks; more for a larger '
+    'application): each task runs in its own '
     'sub-agent at the same time, can read everything and write only its own write_paths (files or directories, '
     'disjoint between tasks). Sub-agents run no commands. Give every task the shared contract it must follow. '
     'Returns the changed files and summary; then integrate and verify.',
     {'contract': text(minLength=1), 'tasks': array(obj({'id': text(minLength=1), 'task': text(minLength=1),
         'write_paths': array(text(minLength=1), 20), 'requirements': array(text(), 20)},
-        ['id', 'task', 'write_paths']), 4)}, ['contract', 'tasks'])
+        ['id', 'task', 'write_paths']), 8)}, ['contract', 'tasks'])
 define('run_acceptance_tests', 'Run the host acceptance tests (supplied and generated from the requirements) against '
     'your current application: install, build, start on a fresh database, then every test. Returns each failure with '
     'its requirement id and symptom (the test source is host-owned). Much faster and more precise than testing '

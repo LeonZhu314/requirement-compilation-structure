@@ -18,6 +18,12 @@ requirement needs something it cannot do. No block adds a dependency.
   table `sessions(token, user_id, created_at)` behind an HttpOnly cookie; do not declare
   another `sessions` table. To seed a session, add a `db/tables/*.sql` file containing
   `sessionTableSql()`'s statement and insert `(token, user_id)` rows in a seed.
+- `clock.ts`: the application clock. `now()` (ms), `nowDate()`, `nowIso()`, `isoDay()` ("YYYY-MM-DD" in
+  the requirements' time zone), `addDays(day, n)`, `timeZone`. When the requirements fix the instant the
+  application starts at, the host has written it into `clock-config.ts` and `now()` starts there; use
+  these functions for every "now" (today, default dates, date limits, created/updated times, expiries,
+  countdown deadlines) and store `nowIso()` instead of `CURRENT_TIMESTAMP` or `Date.now()`.
+  `GET /api/clock` is already served (app.ts).
 - Database: one `db/tables/NAME.sql` per table, listed in dependency order in `tableFiles`
   (`db/initialize.ts`); rows that must exist at startup go in `db/seeds/*.sql`, listed in
   `seedFiles` (`db/seed.ts`). Both run at every start: use `CREATE TABLE IF NOT EXISTS`
@@ -50,10 +56,36 @@ export function registerApis(app: Express, connection: Database.Database): void 
   `navigate("/")` after a successful action. Every route is a reloadable URL.
 - `form.tsx`: `TextField`, `SelectField`, `RadioGroup`, `Checkbox`, `FormError`, `SubmitButton`.
   Each control's accessible name is exactly its `label`, so pass the label text as the
-  requirement writes it. Show a failed submission in one `<FormError message={...} />`
-  (the form's only `role="alert"`). An input of `type="date"` or `"password"` is not exposed as a
-  textbox; keep `type="text"` when the requirement treats the field as plain text entry.
-- `layout.tsx`: `<Layout header={...} footer={...}>`. Tailwind CSS is configured (`style.css`).
+  requirement writes it; a `TextField`'s placeholder is its label unless you pass `placeholder`.
+  `RadioGroup` is a `<fieldset>` named by its `<legend>`. Show a failed submission in one `<FormError message={...} />`
+  (the form's only `role="alert"`). `PasswordField label="Password" toggle={{ show: "Show password", hide:
+  "Hide password" }}` is a real `<input type="password">` (tests check its type) whose button switches it to text.
+  An `<input type="date">` is not a textbox: use `DateField` when tests type a date.
+- `clock.ts`: the same clock in the browser, synchronized with the server before the first render.
+  `now()`, `nowDate()`, `isoDay()`, `addDays()`, `formatInstant(ms, options)` (in the requirements'
+  time zone), `useNow(1000)` for a live countdown. Call them inside components and handlers, never at module
+  load (that runs before the synchronization and gives the machine date). Never use `new Date()` / `Date.now()` for "today" or
+  a remaining time: tests run at the requirements' instant, not at the machine date.
+- `datefield.tsx`: `<DateField label="Date" value={date} onChange={setDate} min="2026-07-21" max="2026-08-04"
+  dayInfo={day => fares[day] && `¥${fares[day]}`} />`: a date textbox (typing allowed) that opens a
+  one-month calendar whose days are buttons named by the full date ("2026-07-21"), disabled outside
+  [min, max], closing on choice. Use it whenever a requirement opens a calendar or names full-date
+  choices; `defaultOpen` shows the calendar as soon as the field appears (for example after "Add return").
+- `widgets.tsx`: `<Dialog title="Confirm deletion" onClose={close}>` (role="dialog" named by its title,
+  focused, Escape closes; render it only while open); `<ToggleButton pressed={pinned} onToggle={toggle}
+  label={`Pin ${title}`} />` (aria-pressed true/false: pin, favourite, vote); `const { sorted, sort, sortBy } =
+  useSort(rows, (row, key) => row[key])` with `<SortHeader label="Price" column="price" sort={sort}
+  onSort={sortBy} />` (a column header holding a button of the same name; ascending, then descending);
+  `<SuggestField label="From" value={from} onChange={setFrom} suggestions={[{ value: "Lyon", label:
+  "Lyon (LYS)", keywords: ["lyon"] }]} />` (choices as buttons named by their label, matching a
+  partial entry anywhere in label, value or keywords); `<Countdown deadline={order.expiresAt} label="Time
+  remaining" />` (role="timer", "MM:SS", counts down from a deadline stored by the server, so a reload
+  keeps it; `formatDuration(ms)` for the text alone).
+- `layout.tsx`: `<Layout header={...} footer={...}>`; `<Section title="Order summary">` for every titled
+  part of a page (a `<section>` named by its heading: both region and heading of that title); `<NavMenu
+  label="Main navigation">` for every menu of links (Home, Products..., a `<nav>`); `<NamedValue label="Unit price"
+  value="$25.00" />` for a value named without a role (a region; a value given role=status is an `<output>`). Tailwind CSS is configured
+  (`style.css`).
 
 ```tsx
 const [error, setError] = useState<string | null>(null);

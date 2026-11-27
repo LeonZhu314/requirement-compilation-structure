@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from infrastructure.runtime.context import size
 from infrastructure.runtime.messages import Message, ModelResponse, ToolCall, ToolResult, Usage
 from infrastructure.runtime.model import ScriptedModel
 from infrastructure.verification.results import error_excerpt
@@ -141,7 +142,9 @@ class ContextPruningTests(unittest.IsolatedAsyncioTestCase):
         agent = self.agent
         await agent.tools.execute(call('write_file', path='app.ts', content='export const kept = true;\n'))
         self.assertIn('content', (await agent.tools.execute(call('read_file', path='app.ts'))).value)
-        agent.loop.context.profile = replace(agent.profile, max_context_bytes=40000, prune_min_bytes=0)
+        # A small window over the system prompt and the tool schemas, whatever their current size.
+        fixed = size(agent.state.messages[:1]) + len(json.dumps(agent.tools.schemas()).encode())
+        agent.loop.context.profile = replace(agent.profile, max_context_bytes=fixed + 18000, prune_min_bytes=0)
         for index in range(12):
             request = ToolCall(f'c{index}', 'list_files', json.dumps({'offset': index}))
             agent.state.messages += [Message('assistant', tool_calls=(request,)),

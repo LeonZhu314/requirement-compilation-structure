@@ -66,7 +66,8 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
             self.batch(f'c{index}', 'list_files', {'offset': index}, 'x' * 2000)
         event = agent.loop.context.compact()
         threshold = (60000 - len(json.dumps(agent.tools.schemas()).encode())) * agent.profile.compact_ratio
-        self.assertLess(event['after_bytes'], threshold * 0.7)
+        # The margin is a share of the working space above the permanent messages (v1.18).
+        self.assertLess(event['after_bytes'], threshold * 0.8)
         self.batch('next', 'list_files', {'offset': 99}, 'x' * 2000)
         self.assertIsNone(agent.loop.context.compact())               # One more batch does not compact again.
 
@@ -154,7 +155,9 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
             shipped.budget.max_verification_rounds, shipped.acceptance.max_generated_scenarios), (0, 0, 0, 0, 0))
         self.assertGreater(shipped.budget.stagnation_repeats, 0)            # Kept: it does not grow with size.
         self.assertEqual(shipped.observation_window, 10)
-        self.assertLessEqual(shipped.max_context_bytes, 240000)
+        # The provider accepted a 1 MB request (263K tokens) in a probe on 2026-11-26: the ceiling stays below.
+        self.assertLessEqual(shipped.context_ceiling_bytes, 1_000_000)
+        self.assertLessEqual(shipped.max_context_bytes, shipped.context_ceiling_bytes)
         self.assertIn('call run_acceptance_tests instead of testing journeys by hand', shipped.workflow)
         self.assertTrue(budget and profile)
 

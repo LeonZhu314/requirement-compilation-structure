@@ -100,7 +100,8 @@ class HostVerifier:
                 ('round', 'clean_state', 'status', 'stage', 'source_revision', 'evidence', 'fingerprint', 'seconds')},
                 # Progress facts: a repair loop that no longer adds passing tests is stopped.
                 'passed': (acceptance.get('counts') or {}).get('passed', 0),
-                'requests': self.state.requests,
+                # The lead's requests: parallel sub-sessions must not end a repair loop that still progresses.
+                'requests': self.state.lead_requests(),
                 'failing': sorted({sid for failure in report['failures'] for sid in failure.get('covers') or []}),
                 'first_errors': {','.join(failure.get('covers') or []) or failure.get('stage', ''): clean(
                     ' | '.join([*(failure.get('page_alerts') or []), *(failure.get('errors') or failure.get('problems') or [])[:1]]),

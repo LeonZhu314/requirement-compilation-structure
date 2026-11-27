@@ -20,6 +20,9 @@ QUOTED = re.compile(r'["“]([^"”\n]{1,80})["”]\s*\(\s*role\s*=\s*(' + ROLE 
 BARE = re.compile(r'\b([A-Z][\w.\'-]*(?: [\w.\'-]+){0,4}) \((' + ROLE + r')\)')
 
 
+# "Personal center menu is a navigation landmark", "Notice is a region": a role stated in prose.
+PROSE = re.compile(r'\b([A-Z]\w*(?: [A-Za-z]\w*){0,4}) is an? (navigation|region|dialog|table|list|form|group|'
+    r'tablist|banner|status|search)(?: landmark)?\b')
 PERMISSION = re.compile(r'\b(either|equivalent|alternatively|allowed|accepted|permitted)\b', re.IGNORECASE)
 ROLE_WORD = re.compile(r'\b(link|button)s?\b', re.IGNORECASE)
 INTERCHANGEABLE = {'button', 'link'}
@@ -38,6 +41,7 @@ def extract(text):
         allowed = {word.lower() for word in ROLE_WORD.findall(rest)} if PERMISSION.search(rest) else set()
         pairs = [(role.lower(), name.strip()) for name, role in QUOTED.findall(sentence)]
         pairs += [(role.lower(), name.strip()) for name, role in BARE.findall(QUOTED.sub(' ', sentence))]
+        pairs += [(role.lower(), name.strip()) for name, role in PROSE.findall(QUOTED.sub(' ', sentence))]
         for role, name in pairs:
             alternatives = tuple(sorted(({role} | allowed) & INTERCHANGEABLE)) if role in INTERCHANGEABLE else ()
             found.append((role, name, alternatives if len(alternatives) > 1 else ()))
@@ -63,6 +67,9 @@ def contract(catalog):
                     entry['pattern'] = True  # e.g. "{item name}": the name of each item, not literal text.
                 if entry not in entries:
                     entries.append(entry)
+        # "Personal" and "Personal center menu" from one sentence: keep the full name.
+        entries = [entry for entry in entries if not any(other is not entry and other['role'] == entry['role']
+            and other['name'].startswith(entry['name'] + ' ') for other in entries)]
         if entries:
             result[rid] = entries
     return result

@@ -12,3 +12,8 @@ docs/
 
 AGENTS.md
 .agent-state/
+
+# Downloaded Arcbench projects and presentations: kept on disk, not versioned
+*-template.zip
+projetzip/
+*.pptx

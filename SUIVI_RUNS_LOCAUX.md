@@ -340,3 +340,160 @@ v1.19 plus P10 (mise à l'écart seulement si toutes les relectures ont corrigé
 ### Prochaine étape
 
 Comparer avec le score Arcbench de la v1.19 sur Stack Overflow, puis refaire un run local de Stack Overflow avec les trois sondes.
+
+## Tests cachés complets de 12306 (fournis le 18/11/2026) et v1.25
+
+Résumé des conventions dans `runs/arc-12306-v123/hidden-tests-notes.md` (diagnostic uniquement, jamais transmis à l'agent).
+
+**Constats généraux :**
+- **Comptes propres à chaque cas :** 28 comptes de départ distincts, dispersés dans 27 scénarios (« Seed prerequisites »). L'agent en oubliait, d'où des « User not found ». Le même format existe sur 5 des 6 sites.
+- **Rôles déclarés en prose** (« Personal center menu is a navigation landmark ») : notre contrat ne lisait que `"X"(role=y)`.
+- **Placeholders :** les tests cherchent des champs par placeholder alors que l'exigence ne parle que du rôle textbox.
+- **Structure HTML :** les aides supposent des tableaux, onglets, groupes, dialogues et statuts standard.
+
+**Version v1.25 (`outputs/agentnewv1.25.zip`, 190 tests unitaires OK) :**
+- `SEED_DATA.json` rassemble les données de départ ;
+- le contrat lit les rôles déclarés en prose ;
+- les règles de structure sont ajoutées à `workflow.md`.
+
+Le tout est vérifié sur les 6 sites : aucune contradiction dans les données fusionnées, aucun faux positif dans les rôles en prose.
+
+## 2026-11-19 — Archive minimale pour récupérer les tests Arcbench (pas une version de l'agent)
+
+- `outputs/agent-minimal-tests.zip` (sources : `outputs/agent-minimal/`) : `main.py` n'appelle aucun modèle. Il copie le gabarit vide React/Express/SQLite dans `--output-dir` (sans écraser ce qui existe) et sort avec le code 0, pour qu'Arcbench lance ses tests et affiche leur code source dans « Test Results ».
+- Résultat attendu : quasiment 0 test réussi, coût nul. Usage : diagnostic seulement ; le code des tests n'est jamais donné à l'agent.
+- Vérifié en local : 35 fichiers copiés, code de sortie 0. Le build npm du gabarit vide n'a pas été relancé (c'est le gabarit dont part l'agent normal).
+
+## 2026-11-26 — Banc d'évaluation local avec les vrais tests Arcbench Lite
+
+Les 181 tests des 6 sites sont dans `runs/arcbench-lite-tests/` (hors archive, jamais donnés à l'agent). Stack Overflow est annoncé à 28 tests par Arcbench mais n'en a que 27.
+
+- **Banc :** `runs/arcbench-lite-tests/eval.py SITE APP_DIR --label NOM`. Il copie l'application (sans `node_modules`, `.agent-state`, base SQLite), lance `npm install`, `npm run build`, `npm run start` avec un port libre, puis passe les vrais tests avec les réglages du runner : Playwright 1.57, 1 worker, 10 s par test, aucune relance. Il écrit `eval/NOM/summary.md` (étape et localisateur de chaque échec) et `results.json`.
+- **Validation du banc :** l'application BookStack locale de la v1.19 (`runs/bs-v119/app`) obtient **6/12**, le même score qu'Arcbench à cette époque, avec la cause déjà connue : `button 'Edit'` et `button 'New Page'` introuvables (des liens à l'époque, corrigé en v1.22).
+- **Méthode :** mesurer la v1.25 site par site, regrouper les échecs par cause commune, corriger l'agent seulement avec des règles vraies sur plusieurs sites, relancer.
+
+### Mesures v1.25 (runs locaux, modèle `deepseek-flash`, raisonnement `low`)
+
+| Site | Vrais tests | Durée du run | Requêtes | Tokens entrée (cache) / sortie | Issue de l'hôte |
+|---|---|---|---|---|---|
+| BookStack | **12/12** | 36 min | 51 | 1,52 M (83 %) / 88 k | acceptée au 1er tour |
+| Keep | **11/11** | 42 min | 67 | 1,94 M (90 %) / 93 k | acceptée au 1er tour |
+
+Aucun échec sur ces deux sites : rien à corriger. Prochains runs : Stack Overflow et Ctrip.
+
+Runs v1.25 locaux de Stack Overflow et Ctrip arrêtés à la main après ~15 min (application en cours d'écriture, aucun score). Raison : le modèle répond à ~50 tokens/s depuis la machine locale (82 % du temps de run), contre environ 250 tokens/s sur Arcbench ; les mesures suivantes sont faites par l'utilisateur sur Arcbench avec `outputs/agentnewv1.25.zip`, le banc local sert à analyser les échecs.
+
+## 2026-11-26 — 12306 jamais accepté : analyse du log Arcbench et v1.26
+
+Log fourni par l'utilisateur : run 12306 de la v1.23 du 18/11, environ 8 h 25, arrêté à la main sans acceptation.
+
+**Constats :**
+- **Progression lente** sur 12 tours de vérification : 6, 0, 14, 22, 17, 28, 32, 34, 36, 30, 34 tests locaux réussis sur 48.
+- **Contexte saturé :** compaction toutes les 3 à 5 requêtes (de 250 à 150 Ko), environ 1 min 45 par requête, jusqu'à 96 étapes de lecture sans écriture. Les exigences (121 Ko) ne tenaient pas dans la tâche : l'agent n'avait qu'un catalogue et relisait les exigences une par une.
+- **Horloge :** les tests de l'hôte tournent à la vraie date, après la fenêtre de vente de juillet 2026. L'application renvoyait « Please choose a departure date from 2026-07-21 through 2026-08-04 », puis l'agent a modifié ce message (« Please choose a valid departure date »).
+- **Échecs récurrents :** deux boutons « 2026-07-21 » (calendrier de deux mois), `selectOption` sur un élément qui n'est pas un `<select>`, deux liens « My Passengers », « User not found » (comptes par cas, corrigé en v1.25).
+
+**Corrections v1.26** (détail dans `HISTORIQUE_VERSIONS.md`) : horloge de référence extraite et fournie par le gabarit (backend et frontend), exigences entières dans la tâche une fois le JSON des données de départ remplacé par un renvoi à `SEED_DATA.json` (12306 : de 121 à 87 Ko), sélecteur de date `DateField`, règle `aria-label` pour les rôles qui ne prennent pas leur nom de leur texte.
+
+**Vérifié :** sonde navigateur sur le gabarit (`runs/arcbench-lite-tests/probe-clock/`, 2/2), 195 tests unitaires OK. **À mesurer :** la v1.26 sur 12306 (Arcbench), puis passer les vrais tests sur le `project.zip` avec le banc local.
+
+### Limite de contexte du fournisseur (sonde du 26/11/2026)
+
+Requêtes d'une seule réponse d'un token, de taille croissante, envoyées à `api.arc-bench.com` (`deepseek-flash`, le même point d'accès que le runner) :
+
+| Taille | Tokens d'entrée | Résultat |
+|---|---|---|
+| 240 Ko | 64 240 | accepté (19 s) |
+| 300 Ko | 79 531 | accepté (23 s) |
+| 360 Ko | 94 390 | accepté (14 s) ; un premier essai avait échoué au bout de 116 s sur une connexion coupée par le relais, échec passager |
+| 420 Ko | 109 890 | accepté (30 s) |
+| 500 Ko | 130 817 | accepté (29 s) |
+| 620 Ko | 163 688 | accepté (22 s) |
+| 760 Ko | 198 915 | accepté (24 s) |
+| 1 000 Ko | 263 179 | accepté (16 s) |
+
+Environ 3,8 octets par token. Le temps de lecture d'une grande requête reste court (moins de 30 s) : le temps par requête des gros runs vient surtout de la génération. Décision : fenêtre de travail 360 Ko et plafond 540 Ko (avant : 240 et 360). Le relèvement est volontairement modéré, l'agent ne devant utiliser que ce dont il a besoin. Archive `outputs/agentnewv1.26.zip` reconstruite.
+
+## 2026-11-26 — Run Arcbench 12306 de la v1.26 : blocage sur une requête au modèle
+
+Log fourni par l'utilisateur (démarrage 14:39, arrêt manuel vers 19:18).
+
+**Constats :**
+- **Nette amélioration du début de run :** application écrite et compilée en 32 min, premier tour de vérification (15:18 → 15:27) à **29/49** tests locaux réussis (v1.23 : 6/48 au premier tour). Aucune compaction déclenchée, uniquement du pruning (24 à 98 Ko par passe).
+- Échecs du tour 1 : surtout `locator.click` et `locator.selectOption` en délai dépassé (8 s), un `toContainText` et un `toBeVisible`. Sans le `project.zip`, la cause précise n'est pas encore établie.
+- **Blocage :** dernière ligne à 15:31:00 (`tool read_file`), puis plus rien jusqu'à l'arrêt à 19:18. La requête suivante au modèle n'est jamais revenue : le délai du SDK ne borne que chaque lecture sur la connexion, et un relais qui envoie des lignes vides pour la garder ouverte ne le déclenche jamais.
+
+**Correction v1.27 :** échéance sur la durée totale de chaque tentative de requête (600 s), puis jusqu'à 2 réessais ; ensuite `ProviderError`, gérée par le pilote. Détail dans `HISTORIQUE_VERSIONS.md`. 197 tests unitaires OK. Archive `outputs/agentnewv1.27.zip`.
+
+**À mesurer :** la v1.27 sur 12306 ; récupérer le `project.zip` et les tests en échec pour les passer au banc local.
+
+## 2026-11-26 — Où passe le temps : mesure sur les journaux d'événements, puis v1.28
+
+| Run local | Durée | Requêtes | Tokens d'entrée (en cache) | Attente du modèle | Part du raisonnement dans la sortie |
+|---|---|---|---|---|---|
+| v1.25 BookStack | 34 min | 36 | 1,49 M (84 %) | 29,5 min | 37 % |
+| v1.25 Keep | 40 min | 52 | 1,92 M (91 %) | 36,0 min | 53 % |
+| v1.25 Ctrip (arrêté) | 12 min | 10 | 0,59 M (79 %) | 11,0 min | 90 % |
+| v1.18 Stack Overflow | 54 min | 168 | 9,75 M (91 %) | 28,5 min | 51 % |
+
+**Constats :** le modèle prend 85 à 95 % du temps ; les outils, la compilation et les tests ne prennent que quelques minutes. `delegate_tasks` n'a été appelé dans aucun run. Sur les gros sites, la réparation est séquentielle, avec le grand contexte de l'agent principal.
+
+**Correction v1.28** (détail dans `HISTORIQUE_VERSIONS.md`) : réparation parallèle par zone fonctionnelle décidée par l'hôte (2 à 8 sessions, environ 4 échecs chacune), avec des fichiers partagés à concurrence optimiste ; construction parallèle annoncée et rappelée pour les applications d'au moins 20 scénarios ; nombre de sessions proportionnel à la taille ; règles d'accessibilité transmises aux sous-agents. 203 tests unitaires OK. Archive `outputs/agentnewv1.28.zip`.
+
+**À mesurer sur Arcbench :** 12306 et PrestaShop (durée, tokens, score), puis un petit site (BookStack) pour vérifier qu'il ne régresse pas. Dans le log, chercher les lignes `[verification] parallel repair` et `tool delegate_tasks`.
+
+## 2026-11-26 — Conventions des 181 vrais tests et v1.29
+
+Décompte sur les specs et helpers des 6 sites (`runs/arcbench-lite-tests/<site>/files/`) : `getByRole` partout avec `exact: true`, seul `page.goto('/')` est utilisé (tout se fait ensuite par l'interface), `page.reload()` revient dans 5 sites sur 6. Les attributs vérifiés sont `aria-pressed` (Keep, Stack Overflow ; jamais cité dans les exigences), `aria-selected`, `aria-expanded`, `aria-current` et `type` (afficher le mot de passe). On trouve aussi `toBeFocused` et Tab (PrestaShop), `columnheader` avec un bouton de tri (12306), les suggestions de saisie (12306) et des montants à un seul nombre (PrestaShop, Ctrip). Détail des constats et des modifications dans `HISTORIQUE_VERSIONS.md` (v1.29).
+
+**Sonde :** `runs/arcbench-lite-tests/probe-widgets/` (gabarit avec les nouveaux blocs, localisateurs des tests cachés) 1/1. Un piège rencontré dans la sonde elle-même : appeler `now()` au chargement du module, avant `syncClock()`, donne la date de la machine (compte à rebours de 3 094 h). Une échéance doit venir du serveur ou être calculée après le premier rendu.
+
+## 2026-11-26 — Run Arcbench 12306 de la v1.27 : 36,7 %, puis analyse locale
+
+Résultat Arcbench : **18/49 (36,7 %)**, features 22,6 %, 133 min, 25,5 M tokens (94 % en cache), 9,67 CNY. C'est le premier score sur ce site. Le log montre l'acceptation locale à 49/49 au 9e tour. Le temps se répartit en 5 879 s de modèle, 2 020 s d'outils (dont 107 `run_command` pour 375 s) et 1 409 s de vérification. Entre 21:15 et 22:10, l'agent a passé 55 min à déboguer à la main (curl, navigateur) les 2 ou 3 derniers échecs.
+
+**Banc local sur le `project.zip`** (`runs/arc-12306-v127/`, `eval/v127-12306/`) : 18/49, identique à Arcbench.
+
+| Cause | Tests en échec |
+|---|---|
+| Barre de menu (Home, Booking) dans une `<div>`, pas une `<nav>` | ~24 |
+| « Ticket search » : `<section>` sans nom, donc pas une region | 3 |
+| « Top destinations » : `<p>` stylé au lieu d'un titre | 1 |
+| Liste de suggestions du premier champ restée ouverte : deux boutons « Beijing (北京) » | 1 |
+
+**Contre-épreuve** (`runs/arc-12306-v127/fixed`, `eval/v127-12306-fixed/`) : avec ces 4 corrections faites à la main, **47/49**. Restent un format de texte exact (« business-class seat ( ￥1870.0 ) 32% off 1 left ») et « Total: ￥1870.00 » affiché deux fois sur la même page.
+
+**Intégré dans la v1.29** (règles de navigation, de sections titrées et de valeurs uniques ; blocs `Section` et `NavMenu` ; suggestions qui se ferment). Sonde `probe-widgets` étendue à la navigation, à la section nommée et à la fermeture des suggestions : 1/1.
+
+## 2026-11-27 — Série Arcbench de la v1.29 (6 sites en même temps)
+
+Analyse complète : `runs/arc-v129/ANALYSE_V129.md`. Chiffres bruts par site : `runs/arc-v129/run_breakdowns.json`.
+
+| Site | v1.29 | Avant | Local |
+|---|---|---|---|
+| 12306 | **91,8 %** | 36,7 % (v1.27) | 44/49 |
+| Keep | 100 % | 100 % | — |
+| BookStack | 91,7 % | 100 % | 12/12 |
+| Stack Overflow | 60,7 % | 85,7 % | 27/27 |
+| PrestaShop | 18,8 % | 87,5 % | 30/32 |
+| Ctrip | annulé | 30 % | — |
+
+**Points clés :**
+- les runs lancés en même temps ont fait tomber le débit du fournisseur jusqu'à 46 tok/s, donc les durées ne sont pas comparables ;
+- la réparation parallèle est inefficace : 4 réparations, de 27 à 177 requêtes chacune, de 1 à 5 fichiers modifiés, de nombreuses sessions en erreur ; sur 12306, 7 sessions ont enquêté sur une seule cause (la connexion cassée par l'agent principal) ;
+- la construction parallèle n'est déclenchée qu'après 15 à 33 min d'écriture en solo, et le sous-agent backend de 12306 a duré 37 min ;
+- PrestaShop et Stack Overflow ont un écart énorme entre le local et le caché, sans doute pour une cause structurelle, comme 12306 en v1.27 ; les `project.zip` permettront de rejouer les vrais tests.
+
+**À faire :** recevoir les `project.zip` et le log de Keep, rejouer les vrais tests au banc local, puis préparer la v1.30 (retirer ou restreindre la réparation parallèle, revoir la construction parallèle, garder les règles de structure).
+
+## 2026-11-27 — Vrais tests rejoués sur les 4 projets v1.29, contre-épreuves et v1.30
+
+| Projet | Banc local (vrais tests) | Arcbench | Contre-épreuve (structure seule) |
+|---|---|---|---|
+| PrestaShop (`fa6fae065b5d`) | 6/32 | 18,8 % | **28/32** (`runs/arc-v129/presta-fixed`) |
+| Stack Overflow (`8b643f6441dd`) | 17/27 | 60,7 % | **23/27** (`runs/arc-v129/so-fixed`) |
+| 12306 (`59c04d807d9c`) | 45/49 | 91,8 % | — |
+| BookStack (`00cce6080c40`) | 12/12 | 91,7 % (test instable ?) | — |
+
+Causes et corrections : voir `HISTORIQUE_VERSIONS.md` (v1.30) et `runs/arc-v129/ANALYSE_V129.md`. Résultats détaillés dans `runs/arcbench-lite-tests/eval/v129-*`.
+

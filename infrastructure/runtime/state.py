@@ -26,6 +26,10 @@ class SessionState:
     verifications: list[dict] = field(default_factory=list)
     state_root: Path | None = None
 
+    def lead_requests(self) -> int:
+        """Requests of the main conversation, without verification, image and sub-agent requests."""
+        return self.requests - self.auxiliary_requests
+
     @property
     def state_directory(self) -> Path:
         # Host-owned location, separate from the application sources.

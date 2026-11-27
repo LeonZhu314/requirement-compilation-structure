@@ -14,7 +14,8 @@ from tests.verification_support import make_agent
 
 TEMPLATES = Path(__file__).resolve().parents[1] / 'infrastructure/shared/project/templates'
 BLOCKS = ('backend/src/lib/http.ts', 'backend/src/lib/password.ts', 'backend/src/lib/session.ts',
-    'frontend/src/lib/api.ts', 'frontend/src/lib/router.tsx', 'frontend/src/lib/form.tsx', 'frontend/src/lib/layout.tsx')
+    'frontend/src/lib/api.ts', 'frontend/src/lib/router.tsx', 'frontend/src/lib/form.tsx', 'frontend/src/lib/layout.tsx',
+    'frontend/src/lib/widgets.tsx')
 
 
 class TemplateTests(unittest.TestCase):
@@ -54,13 +55,33 @@ class TemplateTests(unittest.TestCase):
         for name in ('HttpError', 'badRequest', 'unauthorized', 'conflict', 'apiErrors', 'text', 'hashPassword',
                 'verifyPassword', 'createSessions', 'sessionTableSql', 'api', 'ApiError', 'useResource', 'errorMessage',
                 'Routes', 'Link', 'navigate', 'TextField', 'SelectField', 'RadioGroup', 'Checkbox', 'FormError',
-                'SubmitButton', 'Layout'):
+                'SubmitButton', 'Layout', 'Dialog', 'ToggleButton', 'useSort', 'SortHeader', 'SuggestField', 'Countdown',
+                'formatDuration', 'Section', 'NavMenu', 'NamedValue', 'PasswordField'):
             self.assertIn(name, exported)
             self.assertIn(name, guide)
         self.assertLess(len(guide), 8000)               # Sent whole in the first message.
         # The only alert of a form is FormError: field messages must not compete with it.
         form = (TEMPLATES / 'frontend/src/lib/form.tsx').read_text(encoding='utf-8')
         self.assertEqual(form.count('role="alert"'), 1)
+        # Structures the real tests locate (2026-11-26 corpus): a named group of radios, a field found by
+        # its placeholder, a toggle's state, a sortable header's button, a timer.
+        self.assertIn('<fieldset', form)
+        self.assertIn('placeholder={label}', form)
+        widgets = (TEMPLATES / 'frontend/src/lib/widgets.tsx').read_text(encoding='utf-8')
+        for structure in ('role="dialog"', 'aria-labelledby', 'aria-pressed', '<th scope="col"', 'role="timer"'):
+            self.assertIn(structure, widgets)
+        # 12306 v1.27: the menu bar was a <div> and a titled panel a bare <section> (24 + 3 hidden failures).
+        layout = (TEMPLATES / 'frontend/src/lib/layout.tsx').read_text(encoding='utf-8')
+        self.assertIn('<section aria-labelledby={id}', layout)
+        self.assertIn('<nav aria-label={label}', layout)
+        # v1.29 real runs: a masked password faked with CSS on a text input, a value named without a role
+        # exposed as status instead of region (PrestaShop: 11 hidden failures with the duplicate links).
+        self.assertIn('type={visible ? "text" : "password"}', form)
+        self.assertIn('role="region" aria-label={label}', layout)
+        self.assertNotIn('keep `type="text"`', guide)
+        # Neutral examples only: the template serves every site.
+        for site_specific in ('Shanghai', 'JD5162', 'Ticket search', 'Booking'):
+            self.assertNotIn(site_specific, guide + widgets + layout)
 
 
 class AgentGuideTests(unittest.IsolatedAsyncioTestCase):

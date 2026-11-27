@@ -37,6 +37,9 @@ def long_running(command):
 
 MANUAL_CHECKS = {'run_command', 'http_request', 'database_query', 'browser', 'process_start', 'process_logs'}
 MANUAL_CHECK_REMINDER = 6
+# The first write is usually the shared contract; the second write alone is where the lead
+# starts the pages itself.
+DELEGATION_REMINDER = 2
 
 # Commands whose output is progress noise: the agent needs their errors, not their log.
 NOISY = {'npm', 'npx', 'pnpm', 'yarn', 'tsc', 'vite'}
@@ -83,6 +86,13 @@ class ToolRegistry:
         self.image_cache = {}  # (image id, question) -> description: the vision model answers once.
         self.build_passed = False
         self.manual_checks = 0
+        # Notices of the lead's task that sub-agents need too (startup data file, clock).
+        self.shared_notes = ''
+        # Set by the application agent for a large application: a reminder given once if the lead
+        # starts writing it alone (no real run had ever called delegate_tasks).
+        self.delegation_hint = None
+        self.delegated = False
+        self.solo_writes = 0
 
     def can_write(self, path):
         return not protected(path, self.context.protected)
@@ -112,6 +122,12 @@ class ToolRegistry:
         if name == 'verify_application' and arguments.get('kind') == 'all' and isinstance(result, dict) \
                 and result.get('status') == PASSED:
             self.build_passed = True
+        if self.delegation_hint and not self.delegated and name in {'write_file', 'write_files'} \
+                and isinstance(result, dict) and not self.verification_started():
+            self.solo_writes += 1
+            if self.solo_writes == DELEGATION_REMINDER:
+                result = {**result, 'reminder': self.delegation_hint}
+                self.delegation_hint = None
         if self.build_passed and self.acceptance_runner and name in MANUAL_CHECKS:
             self.manual_checks += 1
             if self.manual_checks == MANUAL_CHECK_REMINDER and isinstance(result, dict):
@@ -119,6 +135,9 @@ class ToolRegistry:
                     'run_acceptance_tests: it runs every acceptance journey on a fresh database and lists each '
                     'failure precisely. Or reply with your completion summary.'}
         return result
+
+    def verification_started(self):
+        return self.build_passed or self.manual_checks > 0
 
     def concurrent(self, call):
         """True when the call may run alongside its read-only neighbors."""

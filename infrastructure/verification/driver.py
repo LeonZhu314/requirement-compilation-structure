@@ -109,7 +109,52 @@ def budget_line(remaining):
     return f'Remaining budget: {", ".join(parts)}.' if parts else ''
 
 
-def feedback(report, *, repeated, remaining):
+SHARED_EVIDENCE = 3  # failures showing the same evidence before the host names it a shared cause
+
+
+def evidence(failure):
+    """What a failure showed, comparable across tests: the page's alert, else the element it waited for."""
+    alerts = [alert for alert in failure.get('page_alerts') or [] if alert]
+    if alerts:
+        return f'the page showed "{" ".join(alerts[0].split())[:160]}"'
+    for error in failure.get('errors') or []:
+        for line in str(error).splitlines():
+            line = line.strip()
+            if line.startswith('Locator:') or line.startswith('- waiting for'):
+                return 'the test waited for ' + line.split(':', 1)[-1].replace('waiting for', '').strip()[:160]
+    return ''
+
+
+def diagnosis(report, history=()):
+    """Two facts a list of failures hides. Real runs: 25 failures all showed one sign-in alert and 7 repairs
+    chased it separately; a round fell from 44 to 21 passing tests and nothing said the last change did it."""
+    lines = []
+    failures = [f for f in report.get('failures') or [] if f.get('stage') == 'acceptance' and f.get('key') != 'suite-error']
+    groups = {}
+    for failure in failures:
+        seen = evidence(failure)
+        if seen:
+            groups.setdefault(seen, []).append(','.join(failure.get('covers') or []) or failure.get('title') or '?')
+    for seen, names in sorted(groups.items(), key=lambda item: -len(item[1]))[:2]:
+        if len(names) >= SHARED_EVIDENCE and len(names) * 10 >= len(failures) * 3:
+            lines.append(f'{len(names)} of the {len(failures)} failures show the same evidence: {seen}. They probably have '
+                'one cause in a step they all go through (signing in, opening a shared page, startup data): find and fix '
+                'that cause first, then run the tests again.')
+    rounds = [past for past in history if past.get('round') is not None]
+    current = next((past for past in reversed(rounds) if past.get('round') == report.get('round')), None)
+    earlier = [past for past in rounds if past.get('round', 0) < report.get('round', 0) and past.get('usable', True)]
+    if current and earlier:
+        previous = earlier[-1]
+        broken = sorted(set(current.get('failing') or []) - set(previous.get('failing') or []))
+        if len(broken) >= 2 and (current.get('passed') or 0) < (previous.get('passed') or 0):
+            lines.append(f'Regression: {len(broken)} scenarios passed in round {previous["round"]} and fail now ('
+                + ', '.join(broken[:12]) + (', ...' if len(broken) > 12 else '') + f'); passing tests went from '
+                f'{previous.get("passed")} to {current.get("passed")}. A change made since round {previous["round"]} broke '
+                'them: review those changes first and undo or correct the one at fault.')
+    return '\n'.join(lines)
+
+
+def feedback(report, *, repeated, remaining, history=()):
     """Compact repair feedback: symptoms, expectations and evidence; no test source."""
     lines = [f'Host verification round {report["round"]} did not accept the application '
         f'({"clean delivery state" if report["clean_state"] else "incremental state, new database"}). '
@@ -133,6 +178,9 @@ def feedback(report, *, repeated, remaining):
         if item['status'] != 'similar':
             detail = '; '.join(item.get('differences', [])) or item.get('reason') or str(item.get('metrics', ''))
             lines.append(f'- Visual reference {image}: {item["status"]}. {detail[:400]}')
+    shared = diagnosis(report, history)
+    if shared:
+        lines.append(shared)
     lines.append('Expectations: the original requirements are the authority. Re-read the listed ids (in the '
         'requirements you were given, or with read_requirement); the independent tests are host-owned and are not '
         'available to you. A generated test can be wrong: when the page shows your application rightly rejecting '
@@ -264,7 +312,7 @@ class FinalizationDriver:
                 # Failures that change a little each round never repeat exactly (real run: 16, 17,
                 # 16, 17, 18 passing over 9 rounds, 99 minutes): rounds that add no passing test count.
                 idle = rounds_without_progress(self.verifier.reports)
-                if idle and requests_without_progress(self.verifier.reports, self.state.requests) >= NO_PROGRESS_REQUESTS:
+                if idle and requests_without_progress(self.verifier.reports, self.state.lead_requests()) >= NO_PROGRESS_REQUESTS:
                     return self.outcome(FUNCTIONAL_FAILURE, result, report,
                         f'stagnation: no new passing test in the last {NO_PROGRESS_REQUESTS} model requests')
                 if idle >= self.profile.budget.stagnation_repeats:
@@ -276,7 +324,12 @@ class FinalizationDriver:
                     return self.outcome(FUNCTIONAL_FAILURE, result, report, 'verification rounds exhausted')
                 previous = report
                 # Same session: conversation, budget, counters and services are preserved.
-                result = await self.agent.loop.run(feedback(report, repeated=same > 0, remaining=self.remaining()))
+                repaired = ''
+                if hasattr(self.agent, 'repair_in_parallel'):
+                    repaired = await self.agent.repair_in_parallel(report, record_usage=True)
+                result = await self.agent.loop.run(feedback(report, repeated=same > 0, remaining=self.remaining(),
+                    history=self.verifier.reports)
+                    + repaired)
         except (asyncio.CancelledError, KeyboardInterrupt):
             return self.outcome(INTERRUPTED, result, cause='interrupted; completed file writes are retained')
 
