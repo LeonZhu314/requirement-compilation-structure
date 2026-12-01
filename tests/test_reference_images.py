@@ -30,7 +30,7 @@ class AttachedReferenceTests(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.assertEqual(load_profile(environment={}).reference_images, 'describe')   # Off since v1.17.
-            profile = replace(load_profile(environment={}), image_mode='fallback', reference_images='attach')
+            profile = replace(load_profile(environment={}), image_mode='fallback', reference_images='attach', draft=False)
             model = ScriptedModel([ModelResponse('Done.')])
             async with ApplicationAgent(root / 'app', input_dir=source_with_image(root), model=model, profile=profile) as agent:
                 agent.tools.vision_factory = lambda settings: ScriptedModel([ModelResponse('A blue page')])
@@ -48,7 +48,7 @@ class AttachedReferenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_provider_that_refuses_images_gets_the_task_without_them(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            profile = replace(load_profile(environment={}), image_mode='fallback', reference_images='attach')
+            profile = replace(load_profile(environment={}), image_mode='fallback', reference_images='attach', draft=False)
 
             def refuse(messages, schemas):
                 if any(m.images for m in messages):

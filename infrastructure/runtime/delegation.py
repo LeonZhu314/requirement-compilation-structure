@@ -73,7 +73,7 @@ def acceptance_rules(workflow):
         index = workflow.find(marker, start)
         if 0 <= index < end:
             end = index
-    return workflow[start:end].strip()[:12000]
+    return workflow[start:end].strip()[:16000]
 
 
 def scopes_valid(tasks):

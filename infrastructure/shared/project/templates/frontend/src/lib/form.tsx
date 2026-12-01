@@ -10,11 +10,12 @@ const control = "block w-full rounded border border-gray-300 px-3 py-2";
 type FieldProps = { label: string; error?: string; hint?: ReactNode };
 
 function Described({ id, error, hint }: { id: string; error?: string; hint?: ReactNode }) {
-  // No alert role here: a form has one alert (FormError); these are tied to their field.
+  // A field's message is an alert next to the field (tests look for it inside the form's region). Show a
+  // submission error in FormError only when no field message already explains it: one alert at a time.
   return (
     <>
       {hint ? <p id={`${id}-hint`} className="text-sm text-gray-500">{hint}</p> : null}
-      {error ? <p id={`${id}-error`} className="text-sm text-red-600">{error}</p> : null}
+      {error ? <p id={`${id}-error`} role="alert" className="text-sm text-red-600">{error}</p> : null}
     </>
   );
 }
@@ -112,7 +113,7 @@ export function Checkbox({ label, error, className, ...input }:
   );
 }
 
-/** The single alert of a form: rendered only while there is a message. */
+/** The form's alert for an error no field message explains: rendered only while there is a message. */
 export function FormError({ message, className }: { message?: string | null; className?: string }) {
   return message ? <p role="alert" className={className ?? "rounded bg-red-50 px-3 py-2 text-red-700"}>{message}</p> : null;
 }

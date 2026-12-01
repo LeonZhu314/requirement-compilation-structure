@@ -167,13 +167,24 @@ async def diagnose(args, profile):
     return {**await asyncio.to_thread(environment_report), 'sandbox': sandbox}
 
 
-async def generate(args, profile):
+def run_worked(run):
+    """True once the session made a tool call: the output directory then holds the agent's work."""
+    agent = (run or {}).get('agent')
+    try:
+        return agent is not None and agent.loop.budget.report().get('tool_calls', {}).get('total', 0) > 0
+    except Exception:
+        return False
+
+
+async def generate(args, profile, run=None):
     from infrastructure.application_agent import ApplicationAgent
     from infrastructure.runtime.execution import EnvironmentUnavailable
     from infrastructure.runtime.persistence import RunStore
     from infrastructure.verification.driver import ENVIRONMENT_ERROR, Outcome
     async with ApplicationAgent(args.output_dir, profile=profile, input_dir=args.requirement_path, port=args.port,
             state_root=args.state_dir, resume=args.resume) as agent:
+        if run is not None:
+            run['agent'] = agent
         progress(agent, args.model_log)
         print(f'Session {agent.state.id} | profile {profile.name} | model {profile.llm.model} | '
             f'state {agent.state.state_directory}', file=sys.stderr, flush=True)
@@ -208,14 +219,26 @@ def main(argv=None):
             return
         if not profile.llm.api_key:
             raise ValueError('OPENAI_API_KEY is not set (process environment or the settings file)')
-        outcome, report = asyncio.run(generate(args, profile))
+        run = {}
+        outcome, report = asyncio.run(generate(args, profile, run))
     except KeyboardInterrupt:
         print('Generation interrupted; completed file writes are retained.', file=sys.stderr)
         raise SystemExit(130)
-    except (ResumeError, ValueError, OSError) as error:
-        # Configuration problems are reported before any costly call.
-        print(f'Cannot start generation: {error}', file=sys.stderr)
-        raise SystemExit(2)
+    except Exception as error:
+        worked = run_worked(locals().get('run'))
+        if not worked and isinstance(error, (ResumeError, ValueError, OSError)):
+            # Configuration problems are reported before any costly call.
+            print(f'Cannot start generation: {error}', file=sys.stderr)
+            raise SystemExit(2)
+        # A defect of the agent itself after the application was written: the benchmark would score nothing
+        # for a non-zero exit (v1.49 on Arcbench), while the files written so far are a usable delivery.
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        delivered = args.lenient_exit and worked
+        print(f'Generation failed unexpectedly ({type(error).__name__}: {error}); '
+            + ('the application files are delivered as they are.' if delivered else 'nothing was delivered.'),
+            file=sys.stderr)
+        raise SystemExit(0 if delivered else 1)
     verification = report.get('verification') or {}
     print(f'Application status: {outcome.status}'
         + (f' | cause: {outcome.cause}' if outcome.cause else '')

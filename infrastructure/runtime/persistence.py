@@ -122,7 +122,8 @@ def session_payload(state, budget, fingerprints, extra):
             'verifications': budget.verifications, 'stagnation_notices': budget.stagnation_notices,
             'seconds': budget.seconds, 'tool_seconds': budget.tool_seconds, 'pruned': budget.pruned,
             'input_tokens': budget.input_tokens, 'output_tokens': budget.output_tokens,
-            'cached_tokens': budget.cached_tokens, 'reasoning_tokens': budget.reasoning_tokens},
+            'cached_tokens': budget.cached_tokens, 'reasoning_tokens': budget.reasoning_tokens,
+            'usage_by_kind': budget.usage_by_kind},
         'fingerprints': fingerprints, **extra}
 
 
@@ -146,6 +147,7 @@ def restore_session(payload, state, budget):
     budget.input_tokens, budget.output_tokens = saved.get('input_tokens', 0), saved.get('output_tokens', 0)
     budget.cached_tokens = saved.get('cached_tokens', 0)
     budget.reasoning_tokens = saved.get('reasoning_tokens', 0)
+    budget.usage_by_kind = {kind: dict(entry) for kind, entry in (saved.get('usage_by_kind') or {}).items()}
     # Time already spent counts against the same total budget.
     budget.started = budget.clock() - saved['elapsed']
 
@@ -183,3 +185,25 @@ class WorkspaceCheckpoints:
             return result.stdout.strip() if result.returncode == 0 else None
         except (OSError, subprocess.SubprocessError):
             return None
+
+    def difference(self, old, new):
+        """(changed file names, unified diff) from commit `old` to commit `new`; ([], '') when Git cannot tell."""
+        if not self.git or not old or not new:
+            return [], ''
+        try:
+            names = self._run('diff', '--name-only', old, new)
+            patch = self._run('diff', old, new)
+        except (OSError, subprocess.SubprocessError):
+            return [], ''
+        if names.returncode or patch.returncode:
+            return [], ''
+        return [line for line in names.stdout.splitlines() if line.strip()], patch.stdout
+
+    def restore(self, commit):
+        """Put the workspace files back as they were at `commit` (ignored files such as node_modules stay)."""
+        if not self.git or not commit:
+            return False
+        try:
+            return self._run('reset', '--hard', '--quiet', commit).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False

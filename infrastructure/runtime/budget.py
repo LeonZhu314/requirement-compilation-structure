@@ -23,6 +23,9 @@ class BudgetSettings:
     max_reported_tokens: int = 12_000_000
     max_verification_rounds: int = 8
     stagnation_repeats: int = 3
+    # Soft deadline: past it the agent makes no new request, a running acceptance round finishes, and the best
+    # verified round is delivered (0: none). Unlike wall_seconds it never cuts a round in the middle.
+    deliver_after_seconds: int = 0
 
 
 def reached(count, limit):
@@ -36,7 +39,8 @@ class BudgetExceeded(RuntimeError):
         self.limit = limit
 
 
-REQUEST_KINDS = ('main', 'subagent', 'visual_fallback', 'acceptance_generation', 'test_review', 'visual_review')
+REQUEST_KINDS = ('main', 'subagent', 'visual_fallback', 'acceptance_generation', 'test_review', 'visual_review',
+    'draft')
 
 
 class Budget:
@@ -52,6 +56,8 @@ class Budget:
         self.verifications = {}
         self.tokens = self.input_tokens = self.output_tokens = self.cached_tokens = self.reasoning_tokens = 0
         self.pruned = {'passes': 0, 'observations': 0, 'bytes': 0}
+        # Tokens by kind of request: where the reasoning (most of the model time) goes.
+        self.usage_by_kind = {}
         self.usage_missing = 0
         self.retries = 0
         # Where the wall time went: seconds per phase and per tool (calls, seconds).
@@ -69,6 +75,11 @@ class Budget:
     def time_limited(self):
         """wall_seconds 0 means no time limit (long applications); other limits still apply."""
         return self.settings.wall_seconds > 0
+
+    def past_deadline(self):
+        """True once deliver_after_seconds (the soft deadline) has elapsed."""
+        limit = getattr(self.settings, 'deliver_after_seconds', 0) or 0
+        return bool(limit) and self.started is not None and self.elapsed() >= limit
 
     def remaining_seconds(self, *, final=False):
         if not self.time_limited:
@@ -109,7 +120,7 @@ class Budget:
         self.check_time(final=True)
         self.verifications[kind] = self.verifications.get(kind, 0) + 1
 
-    def record_usage(self, usage):
+    def record_usage(self, usage, kind='main'):
         # Cached tokens are part of the input and reasoning may be part of the
         # output: only the two totals are added, never their subtotals.
         if usage.input_tokens is None and usage.output_tokens is None:
@@ -122,6 +133,11 @@ class Budget:
         # Subtotal of the output: the share of generation time spent thinking.
         self.reasoning_tokens += getattr(usage, 'reasoning_tokens', 0) or 0
         self.retries += getattr(usage, 'retries', 0) or 0
+        entry = self.usage_by_kind.setdefault(kind, {'requests': 0, 'input': 0, 'output': 0, 'reasoning': 0})
+        entry['requests'] += 1
+        entry['input'] += usage.input_tokens or 0
+        entry['output'] += usage.output_tokens or 0
+        entry['reasoning'] += getattr(usage, 'reasoning_tokens', 0) or 0
 
     def add_time(self, key, seconds):
         self.seconds[key] = self.seconds.get(key, 0.0) + max(0.0, seconds)
@@ -162,7 +178,8 @@ class Budget:
             'reported_tokens': {'total': self.tokens, 'limit': self.settings.max_reported_tokens or None,
                 'input': self.input_tokens, 'output': self.output_tokens, 'cached_input': self.cached_tokens, 'reasoning_output': self.reasoning_tokens,
                 'cached_input_ratio': round(self.cached_tokens / self.input_tokens, 3) if self.input_tokens else None,
-                'requests_without_usage': self.usage_missing},
+                'requests_without_usage': self.usage_missing,
+                'by_kind': {kind: dict(entry) for kind, entry in self.usage_by_kind.items()}},
             'context_pruning': dict(self.pruned), 'timing': self.timing(),
             'known_transport_retries': self.retries, 'verifications': dict(self.verifications),
             'compactions': len(self.state.compactions), 'stagnation_notices': self.stagnation_notices,

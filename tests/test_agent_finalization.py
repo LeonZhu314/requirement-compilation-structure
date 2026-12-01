@@ -55,7 +55,7 @@ class DriverTests(unittest.IsolatedAsyncioTestCase):
         # Budget and counters accumulate over work, host requests and repair.
         budget = outcome.budget
         self.assertEqual(budget['requests'], {'main': 4, 'subagent': 0, 'visual_fallback': 0, 'acceptance_generation': 1,
-            'test_review': 1, 'visual_review': 0, 'total': 6, 'limit': agent.profile.max_requests or None})
+            'test_review': 1, 'visual_review': 0, 'draft': 0, 'total': 6, 'limit': agent.profile.max_requests or None})
         self.assertEqual(budget['verifications'], {'incremental': 2, 'clean': 1})
         self.assertEqual(outcome.rounds, 3)
         # Repair round replayed the failing files first, then the whole suite from a clean state.

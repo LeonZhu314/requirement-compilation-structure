@@ -60,7 +60,10 @@ class GroupTests(unittest.TestCase):
         for convention in ('reload shows the same view', 'session cookie', 'aria-pressed', 'exactly one number',
                 'reachable with Tab', 'widgets.tsx', 'is a <nav>', '<section aria-labelledby>', 'appears once per page',
                 'one link per', 'without a stated role it is a region', 'is not rendered',
-                'a section named the same matches too', 'type="password">', 'Never invent a role or a name'):
+                'a section named the same matches too', 'type="password">', 'Never invent a role or a name',
+                'role="menu" (MenuButton)', 'as a visible heading', 'inside the form or region',
+                'One control per action', 'white-space: pre-wrap', 'Names are compared ignoring case', 'no added period or symbol', 'A heading name appears once per page', 'named by the word the requirements use',
+                'role="tabpanel" named by that tab', 'The menu of a section', 'adding again an item'):
             self.assertIn(convention, rules)
 
 

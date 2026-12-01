@@ -43,6 +43,11 @@ class AcceptanceSettings:
     finish_on_pass: bool = False    # A passing, complete run_acceptance_tests ends the agent's work turn.
     visual_feedback: bool = False   # A passing run_acceptance_tests first returns, once, the visual differences.
     parallel_repair: bool = False   # Host splits a failing round's repairs among parallel sessions (see profile).
+    test_reasoning: str = 'inherit'  # Reasoning of test generation and review: inherit (the lead's), none, low...
+    # Reasoning of the reviews that judge a failing generated test (test or application wrong?); 'inherit' keeps
+    # test_reasoning. REVIEW_REASONING in the environment overrides it.
+    review_reasoning: str = 'inherit'
+    structure_check: bool = True    # Deterministic role and duplicate checks after the tests (structure.py).
 
 
 @dataclass(frozen=True)
@@ -78,11 +83,38 @@ class Profile:
     # From this many scenarios the task tells the lead to write the application with delegate_tasks
     # (and reminds it once). 0: never; the tool stays available to the lead.
     delegation_scenarios: int = 0
+    # True: the host writes a first draft of the whole application in a few parallel requests before the
+    # agent loop starts (runtime/draft.py, idea from lean compiler v4.4).
+    draft: bool = False
+    # Reasoning of the requests that decide the most: the draft (one structure for the whole application) and
+    # the repair turn after a round that added no passing test. 'inherit' keeps llm.reasoning; DRAFT_REASONING
+    # and REPAIR_REASONING in the environment override the profile.
+    draft_reasoning: str = 'inherit'
+    repair_reasoning: str = 'inherit'
+    # True: after a response that edited code, the host runs the TypeScript check once and adds its verdict to
+    # the last result (one request less per edit than the agent compiling itself).
+    typecheck_after_edits: bool = False
+
+
+REASONING_LEVELS = {'inherit', 'provider', 'auto', 'none', 'low', 'medium', 'high', 'max'}
+
+
+def _reasoning(value, label):
+    value = str(value or 'inherit').strip().lower()
+    if value not in REASONING_LEVELS:
+        raise ValueError(f'Unsupported {label} setting')
+    return value
 
 
 def _keys(data, allowed, label):
     if not isinstance(data, dict) or set(data) - set(allowed):
         raise ValueError(f'Invalid {label} keys (allowed: {", ".join(sorted(allowed))})')
+
+
+def _flag(value, name):
+    if type(value) is not bool:
+        raise ValueError(f'{name} must be a boolean')
+    return value
 
 
 def _positive(value, name, *, zero=False):
@@ -153,7 +185,8 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
     _keys(instructions, {'role', 'workflow'}, 'instructions')
     loop = data.get('loop', {})
     _keys(loop, {'max_requests', 'max_context_bytes', 'max_tools_per_response', 'compact_ratio', 'observation_chars',
-        'prune_min_bytes', 'observation_window', 'context_ceiling_bytes', 'delegation_scenarios'}, 'loop')
+        'prune_min_bytes', 'observation_window', 'context_ceiling_bytes', 'delegation_scenarios', 'draft',
+        'draft_reasoning', 'repair_reasoning', 'typecheck_after_edits'}, 'loop')
     capabilities = data.get('capabilities', {})
     _keys(capabilities, {'native_tools', 'streaming', 'images', 'prompt_cache'}, 'capabilities')
     if any(type(v) is not bool for v in capabilities.values()):
@@ -223,9 +256,16 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
         raise ValueError('skills and the read_skill tool are enabled together')
     skills = tuple((name, _instruction(path.parent, f'skills/{name}.md')) for name in skills)
     budget = dict(data.get('budget', {}))
+    # Quick tuning from the settings file: MAX_VERIFICATION_ROUNDS, DELIVER_AFTER_SECONDS.
+    for name, key in (('MAX_VERIFICATION_ROUNDS', 'max_verification_rounds'), ('DELIVER_AFTER_SECONDS', 'deliver_after_seconds')):
+        if str(values.get(name) or '').strip():
+            try:
+                budget[key] = int(str(values[name]).strip())
+            except ValueError:
+                raise ValueError(f'{name} must be a whole number') from None
     _keys(budget, {f.name for f in fields(BudgetSettings)}, 'budget')
     # 0 is "no limit" for every limit that grows with the size of the application.
-    budget = {key: _positive(value, key, zero=key in {'wall_seconds', 'max_tool_calls', 'max_reported_tokens',
+    budget = {key: _positive(value, key, zero=key in {'wall_seconds', 'deliver_after_seconds', 'max_tool_calls', 'max_reported_tokens',
             'max_verification_rounds'})
         for key, value in {**vars(BudgetSettings()), **budget}.items()}
     if budget['wall_seconds'] and budget['verification_reserve_seconds'] >= budget['wall_seconds']:
@@ -234,8 +274,12 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
     _keys(acceptance, {f.name for f in fields(AcceptanceSettings)}, 'acceptance')
     acceptance = {**vars(AcceptanceSettings()), **acceptance}
     if any(type(acceptance[key]) is not bool for key in ('external_tests', 'generate', 'clean_install', 'finish_on_pass',
-            'visual_feedback', 'parallel_repair')):
+            'visual_feedback', 'parallel_repair', 'structure_check')):
         raise ValueError('acceptance external_tests/generate/clean_install must be booleans')
+    if acceptance['test_reasoning'] not in {'inherit', 'provider', 'auto', 'none', 'low', 'medium', 'high', 'max'}:
+        raise ValueError('Unsupported acceptance.test_reasoning setting')
+    acceptance['review_reasoning'] = _reasoning(values.get('REVIEW_REASONING') or acceptance.get('review_reasoning'),
+        'acceptance.review_reasoning')
     if acceptance['visual'] not in {'off', 'report', 'require'}:
         raise ValueError('acceptance.visual must be off, report or require')
     if type(acceptance['visual_threshold']) not in {int, float} or not 0 < acceptance['visual_threshold'] < 1:
@@ -256,4 +300,8 @@ def load_profile(path=DEFAULT_PROFILE, *, env_file=None, environment=None, overr
         _positive(loop.get('prune_min_bytes', 24000), 'prune_min_bytes', zero=True),
         _positive(loop.get('observation_window', 0), 'observation_window', zero=True),
         _positive(loop.get('context_ceiling_bytes', 0), 'context_ceiling_bytes', zero=True), reference_images,
-        _positive(loop.get('delegation_scenarios', 0), 'delegation_scenarios', zero=True))
+        _positive(loop.get('delegation_scenarios', 0), 'delegation_scenarios', zero=True),
+        _flag(loop.get('draft', False), 'draft'),
+        _reasoning(values.get('DRAFT_REASONING') or loop.get('draft_reasoning'), 'draft_reasoning'),
+        _reasoning(values.get('REPAIR_REASONING') or loop.get('repair_reasoning'), 'repair_reasoning'),
+        _flag(loop.get('typecheck_after_edits', False), 'typecheck_after_edits'))

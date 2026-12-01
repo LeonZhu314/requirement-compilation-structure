@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 import json
 import time
@@ -72,6 +73,7 @@ DELEGATION_REMINDER = ('You are writing a large application alone, one response 
     'feature area ids, up to 8 tasks): the parts '
     'are written at the same time.')
 REPAIR_MIN_FAILURES = 4
+DESCRIPTION_CHARS = 1200  # per reference image in the task message; view_image gives the rest
 
 DEFAULT_TASK = ('Implement the complete application from the original requirements. Choose the '
     'order of work, maintain an adaptable todo list, preserve parent constraints, and verify usable '
@@ -135,10 +137,14 @@ class ApplicationAgent:
         self._initial_context_sent = False
         self._resume_notice = None
         self._saved_acceptance = None
+        self._test_model = None
+        self._repair_model = None
+        self._review_model = None
         self._last_failure, self._same_failure = None, 0
         self._pending_attachments = None
         self._visual_feedback_given = False
         self._disputed_shown = False
+        self._structure_shown = False
         self.stuck = False
         self.verifier = None
         if resume:
@@ -211,13 +217,48 @@ class ApplicationAgent:
 
     # ----- work ----------------------------------------------------------------------
 
+    def test_model(self):
+        """The model that writes and reviews the acceptance tests: the lead's, unless the profile gives the
+        tests their own reasoning setting (acceptance.test_reasoning)."""
+        reasoning = self.profile.acceptance.test_reasoning
+        if reasoning in ('', 'inherit') or reasoning == self.profile.llm.reasoning \
+                or not isinstance(self.loop.model, OpenAIModel):
+            return self.loop.model
+        if self._test_model is None:
+            self._test_model = OpenAIModel(replace(self.profile.llm, reasoning=reasoning))
+        return self._test_model
+
+    def review_model(self):
+        """The model of the reviews of failing generated tests: the tests' model, unless the profile gives the
+        reviews their own reasoning (acceptance.review_reasoning). A wrong verdict either rewrites a correct test
+        or keeps a wrong one that pushes the application away from the requirements."""
+        reasoning = getattr(self.profile.acceptance, 'review_reasoning', 'inherit')
+        tests = self.test_model()
+        if reasoning in ('', 'inherit') or not isinstance(tests, OpenAIModel) or reasoning == tests.settings.reasoning:
+            return tests
+        if self._review_model is None:
+            self._review_model = OpenAIModel(replace(self.profile.llm, reasoning=reasoning))
+        return self._review_model
+
+    def repair_model(self):
+        """The model of a repair turn after a verification round that added no passing test, when the profile
+        gives those turns their own reasoning (loop.repair_reasoning); None keeps the lead's model."""
+        reasoning = getattr(self.profile, 'repair_reasoning', 'inherit')
+        if reasoning in ('', 'inherit') or reasoning == self.profile.llm.reasoning \
+                or not isinstance(self.loop.model, OpenAIModel):
+            return None
+        if self._repair_model is None:
+            self._repair_model = OpenAIModel(replace(self.profile.llm, reasoning=reasoning))
+        return self._repair_model
+
     async def generate(self, task=None, *, tooling=None):
         """Work, then let the host verify; failures return to this same session for repair."""
         from infrastructure.verification.driver import FinalizationDriver
         from infrastructure.verification.verifier import HostVerifier
         if self.verifier is None:
-            self.verifier = HostVerifier(self.tools, self.profile, self.state, self.loop.budget, self.loop.model,
+            self.verifier = HostVerifier(self.tools, self.profile, self.state, self.loop.budget, self.test_model(),
                 self.input_dir, tooling=tooling)
+            self.verifier.review_model = self.review_model()
             if self._saved_acceptance:
                 self.verifier.rounds = self._saved_acceptance['rounds']
                 self.verifier.generated = self._saved_acceptance['generated']
@@ -239,8 +280,8 @@ class ApplicationAgent:
         generated tests reviewed). The final acceptance still comes from the driver.
         `disputes`: the agent's arguments that some generated tests are wrong; each is judged
         by a review before the round, and a corrected test is run even on unchanged sources."""
-        from infrastructure.verification.driver import (NO_PROGRESS_REQUESTS, disputed_review, feedback,
-            requests_without_progress, rounds_without_progress)
+        from infrastructure.verification.driver import (PERSISTENT_STOP, disputed_review, no_progress_limit,
+            feedback, near_done, near_done_cause, persistent_only, requests_without_progress, rounds_without_progress)
         settings = self.profile.acceptance
         claims = await self.verifier.review_claims(list(disputes)) if disputes else []
         corrected = any(claim['outcome'] == 'test corrected' for claim in claims)
@@ -257,6 +298,8 @@ class ApplicationAgent:
             visual = settings.visual_feedback and not self._visual_feedback_given
             report = await self.verifier.verify(clean_state=first, visual=visual)
             unchanged = False
+            # Each round's files can be restored: the best round is delivered if later repairs made it worse.
+            self.checkpoint(f'verification round {report.get("round", "?")}: {report.get("status")}')
         self.save()
         passed = report['status'] in {'passed', 'candidate'}
         # A real run repeated the same failing result 8 times in a row, changing the application
@@ -269,6 +312,12 @@ class ApplicationAgent:
             and set(coverage.get('functional', {})) <= {'passed', 'disputed'}
         differences = visual_differences(report) if passed and settings.visual_feedback \
             and not self._visual_feedback_given else ''
+        if passed and not differences and report.get('structure') and not self._structure_shown:
+            # Shown once before the end: defects the generated tests did not see (a stated link rendered
+            # as a button, two links of one name in a navigation) still fail the hidden tests.
+            from infrastructure.verification.driver import structure_review
+            self._structure_shown = True
+            differences = structure_review(report['structure'], passed=True)
         if passed and not differences and report.get('disputed') and not self._disputed_shown:
             # Set-aside tests are shown once before the end: in a real run 2 of 4 of them were
             # application defects (a missing avatar, a duplicate "Log in" button).
@@ -285,15 +334,26 @@ class ApplicationAgent:
         # Failures that change a little every round (16, 17, 16, 17, 18 passing) never repeat
         # exactly: the run went on for 99 minutes. No new passing test for a few rounds stops it.
         idle = rounds_without_progress(self.verifier.reports)
-        stalled = not passed and not unchanged and (idle >= self.profile.budget.stagnation_repeats or (idle and
-            requests_without_progress(self.verifier.reports, self.state.lead_requests()) >= NO_PROGRESS_REQUESTS))
+        persistent = not passed and not unchanged and persistent_only(self.verifier.reports)
+        finished = not passed and not unchanged and near_done(self.verifier.reports)
+        from infrastructure.runtime.budget import reached
+        exhausted = not passed and reached(self.verifier.rounds, self.profile.budget.max_verification_rounds)
+        stalled = not passed and not unchanged and (idle >= self.profile.budget.stagnation_repeats or persistent or finished
+            or exhausted
+            or (idle and requests_without_progress(self.verifier.reports, self.state.lead_requests())
+                >= no_progress_limit(self.verifier.reports)))
         if stuck or stalled:
             self.stuck = True
             self.tools.finish_requested = True
             self.tools.finish_note = (f'The same acceptance failures came back {self._same_failure + 1} times in a row'
-                if stuck else f'No new acceptance test passed in the last {idle} verification rounds') \
+                if stuck else f'The remaining failures failed in each of the last {PERSISTENT_STOP} verification rounds'
+                if persistent else near_done_cause(self.verifier.reports).capitalize() if finished
+                else f'The limit of {self.profile.budget.max_verification_rounds} verification rounds was reached' if exhausted
+                else f'No new acceptance test passed in the last {idle} verification rounds') \
                 + '; the host ended the work turn.'
             stuck = True
+        from infrastructure.verification.driver import roll_back
+        rolled = '' if passed or unchanged or stuck else roll_back(self, self.verifier.reports)
         repaired = '' if passed or unchanged or stuck else await self.repair_in_parallel(report)
         return {'status': 'passed' if passed else report['status'], 'stage': report['stage'],
             **({'disputes': claims} if claims else {}),
@@ -302,8 +362,8 @@ class ApplicationAgent:
                 else differences or 'Every acceptance test passed. Reply with your completion summary.') if passed
                 else (f'No source file changed since verification round {report["round"]}: the host did not run the '
                     'tests again. Change the application before calling run_acceptance_tests.\n' if unchanged else '')
-                    + feedback(report, repeated=self._same_failure > 0, remaining={},
-                        history=self.verifier.reports)
+                    + rolled + feedback(report, repeated=self._same_failure > 0, remaining={},
+                        history=self.verifier.reports, workspace=self.state.workspace)
                     + (REPEATED_FAILURE.format(count=self._same_failure + 1) if self._same_failure >= 2 else '')
                     + ('\nThe host now ends your work turn and delivers the application as it is.' if stuck else '')
                     + repaired,
@@ -352,15 +412,19 @@ class ApplicationAgent:
             results = await asyncio.gather(*(view_image(self.tools, identity) for identity in images),
                 return_exceptions=True)
         for usage in self.state.usage[before:]:
-            self.loop.budget.record_usage(usage)
+            self.loop.budget.record_usage(usage, 'visual_fallback')
         lines = []
         for identity, result in zip(images, results):
             if isinstance(result, dict) and result.get('description'):
                 page = (self.catalog.images[identity][1] or {}).get('page', '')
-                lines.append(f'- {identity}' + (f' (page {page})' if page else '') + f': {result["description"][:3000]}')
+                # Resent with every request (15 images: ~45 KB); view_image returns the whole cached text at no cost.
+                text = result['description']
+                short = text if len(text) <= DESCRIPTION_CHARS else text[:DESCRIPTION_CHARS].rsplit(' ', 1)[0] + ' [...]'
+                lines.append(f'- {identity}' + (f' (page {page})' if page else '') + f': {short}')
         self._event('references_described', {'images': len(images), 'described': len(lines)})
-        return ('\n\nReference images, already described by the vision model (view_image returns the same '
-            'description; ask it a specific question only for a detail missing here):\n' + '\n'.join(lines)) if lines else ''
+        return ('\n\nReference images, already described by the vision model (shortened here; view_image returns the '
+            'whole description at no cost, ask it a specific question only for a detail missing there):\n'
+            + '\n'.join(lines)) if lines else ''
 
     async def run(self, task=None):
         if self.catalog and not self._initial_context_sent:
@@ -373,6 +437,15 @@ class ApplicationAgent:
                 max_chars=int((self.profile.context_ceiling_bytes or self.profile.max_context_bytes) * 0.3)), ensure_ascii=False)
             self.tools.requirements_inline = self.catalog.inline
             self._initial_context_sent = True
+            if self.profile.draft:
+                # The host writes a first draft in a few parallel requests; the loop starts from it.
+                from infrastructure.runtime.draft import DraftWriter
+                writer = DraftWriter(self)
+                try:
+                    task += await writer.run(self.state.messages[0].content, task)
+                finally:
+                    if writer.model is not self.loop.model:
+                        await writer.model.aclose()
             self._pending_attachments = self.attach_references()
         if self._resume_notice:
             task = self._resume_notice + '\n\n' + (task or 'Continue the work from where it stopped.')
@@ -445,7 +518,7 @@ class ApplicationAgent:
             return ''
         if record_usage:  # Outside a tool call: the lead's loop will not record it.
             for usage in self.state.usage[before:]:
-                self.loop.budget.record_usage(usage)
+                self.loop.budget.record_usage(usage, 'subagent')
         requests = sum(item['requests'] for item in result['repairs'])
         say(f'parallel repair done in {time.monotonic() - started:.0f}s: {requests} requests, '
             f'{len(result["files_changed"])} files changed')
@@ -502,6 +575,12 @@ class ApplicationAgent:
 
     async def aclose(self):
         await self.loop.aclose()
+        if self._test_model is not None:
+            await self._test_model.aclose()
+        if self._repair_model is not None:
+            await self._repair_model.aclose()
+        if self._review_model is not None:
+            await self._review_model.aclose()
 
     async def __aenter__(self):
         return self

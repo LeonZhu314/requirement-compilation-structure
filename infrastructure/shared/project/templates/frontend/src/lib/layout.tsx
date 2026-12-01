@@ -16,14 +16,18 @@ export function Layout({ header, footer, children, className }:
  *  that title (tests look for either: "Order summary remains visible", "Recent items"). A bare <section>
  *  or a styled <p> title is neither. `level` picks h2 (default) to h4. Do not use it around a field or control
  *  of the same name (a "Comment" box around the "Comment" field): give that part a plain heading instead, since a
- *  section named like the field also matches the field's label in tests. */
-export function Section({ title, level = 2, children, className, titleClassName }:
-    { title: string; level?: 2 | 3 | 4; children?: ReactNode; className?: string; titleClassName?: string }) {
+ *  section named like the field also matches the field's label in tests. `name` names the region when the
+ *  requirements state it apart from the title ("Train Information"(role=region) titled "Train Information:"). */
+export function Section({ title, name, level = 2, children, className, titleClassName }:
+    { title: string; name?: string; level?: 2 | 3 | 4; children?: ReactNode; className?: string;
+      titleClassName?: string }) {
   const id = useId();
   const Heading = `h${level}` as "h2" | "h3" | "h4";
+  const heading = <Heading id={id} className={titleClassName ?? "mb-2 font-semibold"}>{title}</Heading>;
+  if (name) return <section aria-label={name} className={className}>{heading}{children}</section>;
   return (
     <section aria-labelledby={id} className={className}>
-      <Heading id={id} className={titleClassName ?? "mb-2 font-semibold"}>{title}</Heading>
+      {heading}
       {children}
     </section>
   );

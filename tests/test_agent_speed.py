@@ -61,11 +61,13 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_compaction_leaves_room_instead_of_compacting_again_at_every_request(self):
         agent = self.agent
-        agent.loop.context.profile = replace(agent.profile, max_context_bytes=60000, prune_min_bytes=0, observation_window=0)
+        # A window over the system prompt and the tool schemas, whatever their current size.
+        window = size(agent.state.messages[:1]) + len(json.dumps(agent.tools.schemas()).encode()) + 30000
+        agent.loop.context.profile = replace(agent.profile, max_context_bytes=window, prune_min_bytes=0, observation_window=0)
         for index in range(30):
             self.batch(f'c{index}', 'list_files', {'offset': index}, 'x' * 2000)
         event = agent.loop.context.compact()
-        threshold = (60000 - len(json.dumps(agent.tools.schemas()).encode())) * agent.profile.compact_ratio
+        threshold = (window - len(json.dumps(agent.tools.schemas()).encode())) * agent.profile.compact_ratio
         # The margin is a share of the working space above the permanent messages (v1.18).
         self.assertLess(event['after_bytes'], threshold * 0.8)
         self.batch('next', 'list_files', {'offset': 99}, 'x' * 2000)
@@ -124,7 +126,7 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
     async def test_without_a_time_limit_nothing_stops_or_announces_a_deadline(self):
         from infrastructure.verification.driver import FinalizationDriver, feedback
         agent = self.agent
-        unlimited = replace(agent.profile, budget=replace(agent.profile.budget, wall_seconds=0))
+        unlimited = replace(agent.profile, budget=replace(agent.profile.budget, wall_seconds=0, deliver_after_seconds=0))
         agent.loop.profile = agent.profile = unlimited
         agent.loop.budget.settings = unlimited.budget
         budget = agent.loop.budget
@@ -152,7 +154,9 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
         shipped = load_profile(environment={})
         self.assertEqual(shipped.budget.wall_seconds, 0)                  # No time limit (user's choice).
         self.assertEqual((shipped.max_requests, shipped.budget.max_tool_calls, shipped.budget.max_reported_tokens,
-            shipped.budget.max_verification_rounds, shipped.acceptance.max_generated_scenarios), (0, 0, 0, 0, 0))
+            shipped.acceptance.max_generated_scenarios), (0, 0, 0, 0))
+        # Asked for by the user in v1.53: at most 12 rounds, and the best round delivered after 3 hours.
+        self.assertEqual((shipped.budget.max_verification_rounds, shipped.budget.deliver_after_seconds), (12, 10800))
         self.assertGreater(shipped.budget.stagnation_repeats, 0)            # Kept: it does not grow with size.
         self.assertEqual(shipped.observation_window, 10)
         # The provider accepted a 1 MB request (263K tokens) in a probe on 2026-11-26: the ceiling stays below.

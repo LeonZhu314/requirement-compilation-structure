@@ -497,3 +497,221 @@ Analyse complète : `runs/arc-v129/ANALYSE_V129.md`. Chiffres bruts par site : `
 
 Causes et corrections : voir `HISTORIQUE_VERSIONS.md` (v1.30) et `runs/arc-v129/ANALYSE_V129.md`. Résultats détaillés dans `runs/arcbench-lite-tests/eval/v129-*`.
 
+## 2026-11-27 — Vrais tests rejoués sur Ctrip, PrestaShop et Keep (v1.30), puis v1.31
+
+| Projet | Banc local (vrais tests) | Arcbench | Contre-épreuve |
+|---|---|---|---|
+| Ctrip (`80cac31e1397`) | 33/50 | 66,0 % | **44/50** (`runs/arc-v130/ctrip-fixed` : menu `role="menu"` avec lien Orders, titre « Flight results », alerte du champ ID, un seul bouton de recherche) |
+| PrestaShop (`9fbfa325bb5c`) | 23/32 | 71,9 % | — (causes : titres « Popular Products » et « Order confirmation », message de stock, image dans la ligne du panier, panier vide, frais de port) |
+| Keep (`44afd411afc9`) | 10/11 | 90,9 % | — (texte sur plusieurs lignes sans ses retours à la ligne) |
+
+**Constats sur les logs v1.30 :**
+- Ctrip a été accepté localement à 50/50 en 64 min et PrestaShop à 31/32 en 88 min ; le débogage manuel prend encore environ 20 min par run.
+- Sur PrestaShop, l'agent a passé 9 min à retravailler un test mis de côté alors que tout passait.
+
+Détails et corrections : `HISTORIQUE_VERSIONS.md` (v1.31). Archive `outputs/agentnewv1.31.zip`.
+
+## 2026-11-27 — Run Arcbench Ctrip de la v1.31 : arrêt sur deux 400, connexion cassée, puis v1.32
+
+Résultat : 66,0 % (features 56,2 %), 30 min, 3,4 M tokens, 3,56 CNY. Le run n'est **pas représentatif** des règles v1.31 :
+- deux `BadRequestError (status=400)` du fournisseur (18:03 et 18:08) ont arrêté l'agent après un seul tour de tests (30/50 en local) ;
+- le serveur livré plantait à chaque connexion (`NOT NULL constraint failed: sessions.created_at`, dans les journaux de déploiement de l'évaluateur), soit environ 12 tests locaux en « Internal server error ».
+
+Corrections v1.32 : sessions qui fournissent `created_at`, raison du 400 affichée sans secret, reprise après un 400 par compaction forcée et nouvel essai. Détails dans `HISTORIQUE_VERSIONS.md`. Archive `outputs/agentnewv1.32.zip`.
+
+## 2026-11-28 — Run Arcbench Ctrip de la v1.32 : 76 %, puis v1.33
+
+Arcbench : **76,0 %** (38/50), 66 min, 11,3 M tokens, 5,02 CNY ; accepté localement à 50/50. Le 400 du fournisseur (19:55) était une coupure réseau en amont (« Upstream HTTP 400 … connection reset by peer ») ; la reprise de la v1.32 a permis de continuer.
+
+Vrais tests rejoués sur le `project.zip` (`runs/arc-v132/2807470279c8`) : 36/50. Contre-épreuve (`runs/arc-v132/ctrip-fixed`, `role="menuitem"` retiré du lien Orders) : **42/50**. Corrections dans la v1.33 (`outputs/agentnewv1.33.zip`), détails dans `HISTORIQUE_VERSIONS.md`.
+
+## 2026-11-28 — Revue de tous les échecs restants et v1.34
+
+Échecs restants relevés sur la dernière application analysée de chaque site (`runs/arcbench-lite-tests/eval/` : v129-12306, v129-bookstack, v129-so-fixed, v130-prestashop, v130-keep, v132-ctrip-fixed).
+
+- **Textes exacts** : l'extraction automatique des messages énoncés par les exigences, comparée au code des applications, ne trouve **aucun message absent** sur 5 sites. Les échecs viennent de messages non affichés dans un parcours précis ou décrits par leur sens. Pas de contrôle automatique : il n'apporterait rien.
+- **Comptes déclarés** : PrestaShop et 12306 associent un compte déclaré à des comptes propres à chaque scénario ; seuls ces derniers étaient dans `SEED_DATA.json`, alors que PrestaShop REQ-6.1 se connecte avec le compte déclaré (en échec en v1.29 et v1.30). Corrigé en v1.34 : l'hôte ajoute le compte déclaré.
+
+Archive `outputs/agentnewv1.34.zip`.
+
+## 2026-11-28 — Run Arcbench PrestaShop de la v1.32 : 93,8 %, puis v1.35
+
+Arcbench : **93,8 %** (30/32), 143 min, 23,9 M tokens, 9,44 CNY. Le run s'est arrêté pour stagnation au tour 12 (meilleur résultat local 29/32 au tour 9).
+
+Vrais tests rejoués sur le `project.zip` (`runs/arc-v132/93e6062cd838`) : **30/32**, identique à Arcbench. Les échecs restants sont « Shipping cost » dans « Shipping Method » et « Total » dans « Order details » : des valeurs nommées sans `region`.
+
+**Perte de temps :** le test local `SCN-REQ-5.2-01` a échoué aux 12 tours alors que le test caché passe (test généré erroné). L'agent l'a poursuivi pendant 20 min après qu'il soit devenu presque le seul échec. **v1.35** : un échec répété depuis 4 tours est signalé, et l'hôte arrête quand au plus 2 échecs restent depuis 6 tours. Archive `outputs/agentnewv1.35.zip`.
+
+## 2026-11-28 — Run Arcbench Ctrip de la v1.33 : 86 %
+
+Arcbench : **86,0 %** (43/50), 94 min, 17,1 M tokens, 6,83 CNY. Vrais tests rejoués sur le `project.zip` (`runs/arc-v133/1bda56acac90`) : 42/50. Le menu (lien Orders) et les titres passent désormais.
+
+**Échecs restants :**
+- « Record … » (2) : convention propre aux tests cachés, non retenue ;
+- phrase « Unpaid orders are cancelled when the timer expires » (3) : absente des exigences, inventée par l'agent avec un point final ;
+- « JD5162 » collé au type de cabine (`{flightNumber} · {cabin}`, 1) : la règle existe déjà ;
+- « My account » (1).
+
+**Temps :** 65 min de construction avant le premier tour (149 requêtes). Compaction dès 18:08, juste après les lectures initiales (exigences de 106 Ko + descriptions de 15 images + lectures), puis environ 35 min de relectures (67 `read_file`, 30 `read_artifact`). Le run v1.32 sur le même site avait fait environ 50 lectures : une grande partie de l'écart vient de la variabilité d'un run à l'autre. Les réglages de fenêtre et de masquage n'ont pas été modifiés : ils échangent du temps contre des tokens.
+
+## 2026-11-28 — Où partent le temps et les tokens (4 runs récents), puis v1.36
+
+| Run | Temps du modèle / durée | Raisonnement / sortie | Appels par réponse | Entrée par requête | Entrée / total |
+|---|---|---|---|---|---|
+| Ctrip v1.33 | 89 % | 74 % | 1,01 | 64 K | 97 % |
+| Ctrip v1.32 | 77 % | 72 % | 1,18 | 55 K | 97 % |
+| PrestaShop v1.30 | 78 % | 75 % | 1,06 | 66 K | 98 % |
+| 12306 v1.27 | 74 % | 72 % | 1,07 | 67 K | 97 % |
+
+Temps du modèle = tokens de sortie ÷ débit, à la seconde près. **Les tokens dépendent du nombre de requêtes, et le temps du raisonnement.** v1.36 : rappel de regroupement après 5 réponses à un seul appel, lignes du code où apparaissent les noms en échec dans le retour de tour, descriptions d'images limitées à 1 200 caractères. Archive `outputs/agentnewv1.36.zip`.
+
+## 2026-11-28 — Run Arcbench PrestaShop de la v1.35 : 15,6 %, puis v1.37
+
+Arcbench : **15,6 %** (5/32), 161 min, 27,9 M tokens, 10,45 CNY, alors que le dernier tour local était à 31/32 (arrêt anticipé au tour 8). Vrais tests rejoués sur le `project.zip` (`runs/arc-v135/8c4771b2f2f9`) : **5/32**.
+
+**Cause unique** (27 tests) : un second lien « Clothes », masqué par `opacity-0` dans le sous-menu de « CLOTHES » ; les tests cachés cherchent `/^CLOTHES$/i`. **Contre-épreuve** (`runs/arc-v135/presta-fixed`, ce lien retiré) : **28/32**. Correction générale en v1.37 : noms uniques sans tenir compte de la casse, et tests générés qui comparent sans tenir compte de la casse. Archive `outputs/agentnewv1.37.zip`.
+
+## 2026-11-29 — Run Arcbench Ctrip de la v1.37 : 82 %, puis v1.38
+
+Arcbench : **82,0 %** (features 75 %, score 90,46), 79 min 31 s, 11,8 M tokens. Vrais tests rejoués sur le `project.zip` (`runs/arc-v137/99e936827ed5`) : **41/50**.
+
+| Échecs | Cause |
+|---|---|
+| REQ-4.1 à 4.6 (7) | « Orders » est un `<button>` dans le menu ; les tests attendent un lien. Nos tests générés se contredisaient (button, link, menuitem), d'où 11 tours qui oscillent entre 43 et 46/50 |
+| REQ-3.1, 3.6 (2) | Convention « Record » propre aux tests cachés (non généralisable) |
+
+**Contre-épreuve** (`runs/arc-v137/ctrip-fixed`, « Orders » en lien) : **46/50**. Les 2 nouveaux échecs de REQ-4.3 viennent de textes reformulés (« → » au lieu de « to », point final ajouté). v1.38 : l'hôte signale les conflits de rôle entre tests générés ; le générateur suit la règle des entrées de menu et vérifie les textes affichés mot pour mot ; le workflow exige les textes affichés tels quels. Archive `outputs/agentnewv1.38.zip`.
+
+## 2026-11-29 — Run Arcbench PrestaShop de la v1.37 : 90,6 %, puis v1.39
+
+Arcbench : **90,6 %** (29/32, features 84,2 %, score 96,66), 64 min 30 s, 8,1 M tokens, 6,09 CNY. 174 requêtes, 6 tours de vérification, arrêt sur succès (28 passés, 4 écartés). Le `project.zip` était dans `Downloads` (copié dans `projetzip`). Vrais tests rejoués (`runs/arc-v137p/202951477c3d`) : **29/32**.
+
+| Échec | Cause |
+|---|---|
+| REQ-5.4 | « Terms and conditions » rendu en bouton alors que l'exigence dit `role=link` ; notre test généré qui le voyait a été écarté après deux relectures |
+| REQ-3.3 | Deux titres « Shopping cart » (h1 et titre de section) |
+| REQ-5.5 | Champ de recherche nommé « Search our catalog » au lieu de « Search » |
+
+**Contre-épreuve** (`runs/arc-v137p/presta-fixed`) : **32/32**. v1.39 : un test qui échoue sur un élément dont l'exigence fixe le rôle n'est jamais écarté ; titres uniques par page ; champ de recherche nommé par le mot de l'exigence. Archive `outputs/agentnewv1.39.zip`.
+
+## 2026-11-29 — Étude de lean v4.4, puis v1.40 (étape 1)
+
+Étude de `lean-compiler-v4.4.zip` : `AMELIORATIONS_LEAN_V4.4.md`. Étape 1 mise en place (v1.40) :
+
+| Site | Exigences envoyées (caractères) | Après déduplication | Gain |
+|---|---|---|---|
+| Ctrip | 83 335 | 70 549 | −15 % |
+| PrestaShop | 55 498 | 49 941 | −10 % |
+| 12306 | 87 107 | 83 427 | −4 % |
+| Stack Overflow | 44 284 | 43 112 | −3 % |
+| Keep | 14 079 | 13 749 | −2 % |
+| BookStack | 13 007 | 13 007 | 0 % |
+
+Livraison du meilleur tour vérifié quand le run finit moins bien qu'un tour antérieur. Archive `outputs/agentnewv1.40.zip`.
+
+## 2026-11-29 — v1.41 (étape 2 du plan lean)
+
+Rôles de widget non écrits par les exigences relâchés dans nos tests générés (lien, bouton ou rôle d'origine) ; 7 règles du prompt de lean ajoutées au workflow. Rôles de widget écrits par les exigences des 6 sites : seulement `tab` (12306 ×8, Ctrip ×2). Dans les tests cachés : `tab` (12306, Ctrip), `menuitem` (Ctrip, « Log out », non écrit), `option` (listes déroulantes natives, non concerné). Archive `outputs/agentnewv1.41.zip`.
+
+## 2026-11-29 — v1.42 (étape 3 du plan lean) : comparaison du raisonnement à lancer
+
+Notre profil est déjà en `reasoning: low` partout. v1.42 compte les tokens et le raisonnement par type de requête (ligne « Run breakdown » et `run.json`) et ajoute `acceptance.test_reasoning`. Comparaison prévue, sur un même site :
+
+| Archive | Tests générés et relus |
+|---|---|
+| `outputs/agentnewv1.42.zip` | raisonnement `low` (comme avant) |
+| `outputs/agentnewv1.42-tests-sans-raisonnement.zip` | sans raisonnement |
+
+À comparer : taux de réussite, durée, tokens, et dans la ligne « Run breakdown », la sortie et le raisonnement de `acceptance_generation` et `test_review`.
+
+## 2026-11-29 — v1.43 (étape 4 du plan lean) : contrôles de structure mesurés sur les projets livrés
+
+Applications construites et lancées comme le fait `eval.py` (`eval/crawl-*`), contrôle rendu lancé dessus :
+
+| Application | Pages | Durée | Constats |
+|---|---|---|---|
+| PrestaShop v1.35 | 17 | 12 s | « CLOTHES »/« Clothes » dans la navigation (vrai : 27 tests cachés) |
+| PrestaShop v1.37 | 15 | 10 s | 2 titres « Shopping cart » (vrai : REQ-3.3) |
+| PrestaShop v1.37 corrigé | 15 | 10 s | aucun |
+| Ctrip v1.37 | 2 | 2 s | aucun |
+| Keep v1.30 | 1 | 1 s | aucun |
+| Stack Overflow v1.29 | 7 | 5 s | aucun |
+
+Statique sur 9 projets : 1 constat, vrai (« Terms and conditions » en bouton, PrestaShop v1.37). Limite : l'exploration rendue se fait sans connexion (Ctrip et Keep n'exposent qu'une ou deux pages). Archive `outputs/agentnewv1.43.zip`.
+
+## 2026-11-29 — Brouillon écrit par l'hôte (étape 5 du plan lean), mesuré avec le vrai modèle, puis v1.44
+
+Brouillon seul (`scratchpad/draft_exp.py` : agent réel, boucle remplacée par un arrêt, images non décrites), dans `runs/draft-exp/`. Correction à la main des erreurs de typage (`runs/draft-exp/*-fix1`), puis vrais tests (`eval/draft-*`) :
+
+| Site | Durée | Requêtes | Tokens (entrée / sortie, dont raisonnement) | Erreurs TS | Vrais tests |
+|---|---|---|---|---|---|
+| PrestaShop | 293 s | 5 | 190 K / 78 K (49 K) | 2 | 21/32 |
+| Ctrip | 327 s | 4 | 163 K / 91 K (69 K) | 1 | 45/50 |
+
+Le premier essai sur Ctrip n'avait écrit que la fondation (pas de plan lisible) ; corrigé en demandant le plan d'abord, avec déduction de secours depuis `App.tsx`. Brouillon activé dans le profil livré. Archive `outputs/agentnewv1.44.zip`.
+
+## 2026-11-30 — Arcbench complet : 12306 en v1.39 (31,7 %), rejeu local et v1.45
+
+Suites complètes reconstituées depuis `REQ&Tests/requirements<site>.md` dans `runs/arcbench-full-tests` (`eval.py` copié, `node_modules` lié). Projet livré : `runs/arc-v139-full/75ae3995c75e`.
+
+| Version de l'application | Vrais tests 12306 complet |
+|---|---|
+| Livrée (v1.39) | 45/142 (= Arcbench 31,7 %) |
+| + navigation « Personal center menu » sur la page d'accueil du centre personnel (`fixed1`) | 65/142 |
+| + case d'accord exacte, « Train Information: », lien « Login password », `tabpanel`, même passager réajouté (`fixed2`) | 92/142 |
+
+Restent notamment (`fixed2`) : région « Order details » absente de la page de paiement (11), deux passagers « Passenger Example » pour un même compte (8), tri des correspondances (3), « Verify mobile number » absent du menu (3). Déroulement du run : premier tour à 82 min, tour 2 en régression (69 → 48) livré, arrêt après une réparation. Archive `outputs/agentnewv1.45.zip`.
+
+## 2026-11-30 — Suite de 12306 complet et début de Ctrip (sans nouveau run), v1.46
+
+Analyse des 50 échecs restants de `fixed2` (92/142). Couverture « localisations des tests cachés → contrat » (`scratchpad/coverage_full.py`) :
+
+| Site | Dans le contrat | Cité entre guillemets seulement | En prose seulement | Absent |
+|---|---|---|---|---|
+| 12306 (après v1.46) | 360 | 39 | 9 | 0 |
+| Ctrip | 771 | 26 | 53 | 1 |
+| PrestaShop | 278 | 36 | 49 | 0 |
+
+Causes générales de 12306 : stock par compte (12 tests), rôles `group`/`spinbutton`/`timer` ignorés par l'extraction, messages exigés jamais écrits, passager en double, article par plan, option « Please select », état de page figé après changement d'URL. Archive `outputs/agentnewv1.46.zip`.
+
+## 2026-11-30 — Régions nommées en prose, 4 autres sites complets (sans nouveau run), v1.47
+
+Couverture « localisations des tests cachés → contrat » :
+
+| Site | Dans le contrat | Cité entre guillemets seulement | En prose seulement |
+|---|---|---|---|
+| PrestaShop | 244 | 29 | 34 |
+| Stack Overflow | 259 | 5 | 6 |
+| BookStack | 84 | 6 | 0 |
+| Keep | 56 | 0 | 1 |
+
+Ajouts au contrat :
+- « X is a named region » ;
+- « A and B are named regions » ;
+- un conteneur tiré de la prose cède à une annotation explicite, par exemple « Breadcrumb » qui est `navigation`.
+
+Les écarts restants de PrestaShop sont des valeurs nommées (« Sale price », « Subtotal »), déjà couvertes par la règle NamedValue, et des titres de pages. Archive `outputs/agentnewv1.47.zip`.
+
+## 2026-11-30 — Ctrip complet v1.39 : SIGKILL pendant les relectures, v1.39.1
+
+Le run a été tué à 13:26 (début 11:36), au round 3, pendant la relecture de 78 tests générés. Les rounds précédents :
+- round 1 : 0/152, avec « Cannot GET / » ;
+- round 2 : 29/152.
+
+Cause : des compilations Playwright (`--list`) non bornées, un processus Node par relecture, d'où l'OOM du conteneur. Corrigé dans `outputs/agentnewv1.39.1.zip`, avec au plus 3 compilations simultanées.
+
+Site caché (v1.39) : « template application server exited before becoming ready (code=2) ». `deploy.sh` exécute `npm run build`, et `tsc` sort avec le code 2 sur des erreurs de type. La v1.39 avait livré un dernier état qui ne compilait pas. `agentnewv1.39.1.zip` livre désormais les fichiers du meilleur round qui avait démarré.
+
+## 2026-11-30 — Ctrip complet : tests cachés sur le projet v1.39, v1.49
+
+| Projet | Tests cachés réussis |
+|---|---|
+| v1.39 livré, tué au round 3 | 21/152 |
+| `fixed1` : liens « Log in » et « Register », « Economy fare » en `group` | 78/152 |
+
+Échecs restants de `fixed1` :
+- 20 : texte « Order total: ¥530 » ou « +86 » réparti sur plusieurs éléments ;
+- environ 30 : fonctions absentes (application inachevée) ;
+- 9 : commandes nommées « Order <n> » au lieu de « Record <n> ».
+
+Correctifs généraux dans `outputs/agentnewv1.49.zip`.

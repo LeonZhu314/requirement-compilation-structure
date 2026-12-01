@@ -147,6 +147,36 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await agent.aclose()
 
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for workspace checkpoints')
+    async def test_a_run_that_ends_worse_delivers_its_best_verified_round(self):
+        # Round 1 passes 1 of 2 tests, a repair breaks it (round 2: 0 of 2, a drop of half the tests). Since v1.54
+        # the files of round 1 are restored before the next repair (rollback), the agent is told, and those files
+        # are what the run delivers.
+        agent, tooling, _ = make_agent(self.root, ScriptedModel([write('SCN-A-1'), ModelResponse('Done.'),
+            write('nothing', 'worse'), ModelResponse('Fixed.'), ModelResponse('Fixed again.')]), generate=False)
+        try:
+            outcome = await agent.generate(tooling=tooling)
+            self.assertEqual(outcome.status, 'failed')
+            self.assertEqual((agent.state.workspace / 'behaviors.txt').read_text(encoding='utf-8'), 'SCN-A-1')
+            self.assertIn('rolled_back', [event['kind'] for event in agent.store.events()])
+            self.assertTrue(any('ROLLBACK: round 2 passed 0 of 2 tests' in message.content
+                for message in agent.state.messages if message.role == 'user'))
+            self.assertEqual([r['passed'] for r in agent.verifier.reports][:3], [1, 0, 1])
+        finally:
+            await agent.aclose()
+
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for workspace checkpoints')
+    async def test_a_run_whose_last_round_is_its_best_keeps_it(self):
+        agent, tooling, _ = make_agent(self.root, ScriptedModel([write('nothing'), ModelResponse('Done.'),
+            write('SCN-A-1', 'better'), ModelResponse('Fixed.'), ModelResponse('Fixed again.')]), generate=False)
+        try:
+            outcome = await agent.generate(tooling=tooling)
+            self.assertEqual(outcome.status, 'failed')
+            self.assertNotIn('delivered the files of round', outcome.cause)
+            self.assertEqual((agent.state.workspace / 'behaviors.txt').read_text(encoding='utf-8'), 'SCN-A-1')
+        finally:
+            await agent.aclose()
+
     async def test_two_cases_start_fresh_and_share_no_working_state(self):
         first, _, _ = make_agent(self.root / 'one', ScriptedModel([
             tools(call('note_write', 'n', contracts=['case one contract'], established_causes=[], next_checks=[])),

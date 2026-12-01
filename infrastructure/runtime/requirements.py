@@ -48,6 +48,26 @@ SEED_LINE = re.compile(r'^\s*-\s*([^:\n]{3,80}):\s*(\{.*\})\s*$', re.MULTILINE)
 SEED_SOURCE_LINE = re.compile(r'^(\s*-\s*([^:\n]{3,80})):\s*(\{.*\})[ \t]*$', re.MULTILINE)
 
 
+REPEATED_LINE = 80    # characters a line needs before its later verbatim copies are shortened
+REPEAT_KEEP = 50      # characters of such a copy that stay, enough to recognise the line
+REPEAT_MARK = ' ... (same as earlier)'
+
+
+def shorten_repeats(source, longer_than=REPEATED_LINE):
+    """The requirements text with every later verbatim copy of a long line shortened to its start.
+    Scenarios repeat the same preconditions and data line after line: on Ctrip 15 % of the text
+    sent with every request (12.8 of 83 K characters), on PrestaShop 10 %. The first copy stays whole."""
+    seen, lines = set(), []
+    for line in source.splitlines():
+        key = line.strip()
+        if len(key) > longer_than and key in seen:
+            lines.append(line[:len(line) - len(line.lstrip())] + key[:REPEAT_KEEP] + REPEAT_MARK)
+        else:
+            seen.add(key)
+            lines.append(line)
+    return '\n'.join(lines) + ('\n' if source.endswith('\n') else '')
+
+
 def without_seed_payloads(source):
     """The requirements text with each "Seed prerequisites" JSON record replaced by a pointer to
     SEED_DATA.json, which holds them all merged. On the largest site these records were 34 % of
@@ -62,6 +82,50 @@ def without_seed_payloads(source):
             return match.group(0)
         return f'{match.group(1)}: (record merged into SEED_DATA.json under "{match.group(2).strip()}")'
     return SEED_SOURCE_LINE.sub(shorten, source)
+
+
+IDENTITIES = re.compile(r'Scenario account identities:\s*(\{[^{}]*\})')
+
+
+def account_identities(texts):
+    """Declared login -> the per-scenario logins standing for it ("Scenario account identities: {...}")."""
+    found = {}
+    for text in texts:
+        for payload in IDENTITIES.findall(text):
+            try:
+                mapping = json.loads(payload)
+            except ValueError:
+                continue
+            for declared, scenario in mapping.items() if isinstance(mapping, dict) else ():
+                if isinstance(declared, str) and isinstance(scenario, str) and declared != scenario:
+                    found.setdefault(declared, set()).add(scenario)
+    return found
+
+
+def declared_accounts(seeds, identities):
+    """Each declared account exists besides its per-scenario copies: a test that logs in with the declared
+    name failed when only the copies were seeded (real run). The copy of a scenario account is added, with the
+    declared name in place of the scenario one."""
+    if not identities:
+        return seeds
+
+    def visit(node):
+        if isinstance(node, dict):
+            for value in node.values():
+                visit(value)
+        elif isinstance(node, list):
+            records = [item for item in node if isinstance(item, dict)]
+            for declared, scenario_names in identities.items():
+                if any(declared in record.values() for record in records):
+                    continue
+                source = next((record for record in records if scenario_names & {value for value in record.values()
+                    if isinstance(value, str)}), None)
+                if source is not None:
+                    node.append({key: declared if value in scenario_names else value for key, value in source.items()})
+            for item in list(node):
+                visit(item)
+    visit(seeds)
+    return seeds
 
 
 class RequirementCatalog:
@@ -350,7 +414,7 @@ class RequirementCatalog:
                         continue
                     if isinstance(data, dict):
                         merged[kind.strip()] = merge_seed(merged.get(kind.strip(), {}), data)
-        return merged
+        return declared_accounts(merged, account_identities(self._strings(self.root)))
 
     def benchmark_clock(self):
         """The application clock the root requirement states, or None (requirements/clock.py)."""
@@ -391,6 +455,7 @@ class RequirementCatalog:
                 'names': areas}
         # Seed records live merged in SEED_DATA.json (written by the host whenever there are any).
         source = without_seed_payloads(self.source) if self.seed_data() else self.source
+        full, source = source, shorten_repeats(source)
         self.inline = len(source) <= max_chars
         if self.inline:
             self.consulted.update(self.nodes)
@@ -398,7 +463,9 @@ class RequirementCatalog:
                 'notice': 'original_yaml is the complete requirements file and stays in this message for the whole '
                     'run: read requirements here, do not fetch them again with read_requirement.'
                     + (' The JSON of each "Seed prerequisites" record is replaced by a pointer: the records are in '
-                        'SEED_DATA.json.' if source != self.source else '')}
+                        'SEED_DATA.json.' if full != self.source else '')
+                    + (f' A long line repeated word for word is shortened after its first, complete copy ("{REPEAT_MARK.strip()}"): '
+                        'it says exactly what that earlier line says.' if source != full else '')}
         return {'source_sha256': self.source_sha256, 'catalog': self.catalog(), **notices,
             'notice': 'The requirements are too large to stay in the conversation: what you read leaves it after a '
                 'while. Never read them all before writing. Work one top-level section at a time: read it in one call '

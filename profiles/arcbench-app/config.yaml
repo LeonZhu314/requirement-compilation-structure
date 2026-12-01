@@ -40,6 +40,16 @@ loop:
   # shorter (15-33 min written alone first, then the slowest sub-agent: 37 min on a 49-scenario site)
   # and sub-agents made up to 60 % of the requests. delegate_tasks stays available to the lead.
   delegation_scenarios: 0
+  # The host writes a first draft of the whole application in a few parallel requests (foundation,
+  # then page groups) before the loop starts (runtime/draft.py, idea from lean compiler v4.4).
+  # Measured 2026-11-29, draft alone with one trivial type fix, real tests: Ctrip 45/50 in 327 s and
+  # 253 K tokens (v1.37 full run: 41/50 in 80 min, 11.8 M); PrestaShop 21/32 in 293 s, 268 K tokens.
+  draft: true
+  # High reasoning only where one request decides much (v1.52); the loop's many requests stay low. Measured on
+  # deepseek-flash 2026-11-30 (scripts/probe_reasoning.py): low ~1 040 reasoning tokens, medium ~1 750, high ~1 760.
+  draft_reasoning: high      # the draft fixes the structure of the whole application
+  repair_reasoning: high     # the repair turn after a round that added no passing test
+  typecheck_after_edits: true   # the host compiles after code edits: fewer run_command requests
 image_mode: fallback
 # Reference images reach the agent as text descriptions (attach: the images themselves too).
 reference_images: describe
@@ -73,7 +83,11 @@ budget:
   verification_reserve_seconds: 720
   max_tool_calls: 0
   max_reported_tokens: 0
-  max_verification_rounds: 0
+  # v1.53 (user request): at most 12 verification rounds, the agent's included; past 3 hours no new request, a
+  # running acceptance round finishes and the best verified round is delivered. MAX_VERIFICATION_ROUNDS and
+  # DELIVER_AFTER_SECONDS in the settings file override them (0: no limit).
+  max_verification_rounds: 12
+  deliver_after_seconds: 10800
   stagnation_repeats: 3
 acceptance:
   external_tests: true
@@ -98,3 +112,8 @@ acceptance:
   # not know (27 to 177 requests, 1 to 5 files changed, most sessions ending at their request
   # limit), and 7 sessions chased one shared cause the lead fixes in one step. The lead repairs.
   parallel_repair: false
+  # Reasoning of the requests that write and review the acceptance tests (52 of 174 requests on
+  # PrestaShop v1.37): inherit uses llm.reasoning. lean compiler v4.4 reviews without reasoning.
+  # Variant to compare on one site: none.
+  test_reasoning: inherit
+  review_reasoning: high     # reviews of failing generated tests: is the test or the application wrong?

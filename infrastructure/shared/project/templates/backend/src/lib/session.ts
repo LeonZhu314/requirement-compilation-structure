@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { Request, Response } from "express";
 import { randomBytes } from "node:crypto";
+import { nowIso } from "./clock.js";
 import { unauthorized } from "./http.js";
 
 export type UserId = string | number;
@@ -29,7 +30,9 @@ export function createSessions(connection: Database.Database, options: SessionOp
   const maxAge = (options.maxAgeSeconds ?? 30 * 24 * 3600) * 1000;
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || !/^[A-Za-z0-9_-]+$/.test(cookie)) throw new Error("Invalid session names");
   connection.exec(sessionTableSql(table));
-  const insert = connection.prepare(`INSERT INTO ${table} (token, user_id) VALUES (?, ?)`);
+  // created_at is always given (application clock): a sessions table declared without a default still works
+  // (real run: an agent dropped DEFAULT CURRENT_TIMESTAMP and every sign-in failed with a NOT NULL error).
+  const insert = connection.prepare(`INSERT INTO ${table} (token, user_id, created_at) VALUES (?, ?, ?)`);
   const select = connection.prepare(`SELECT user_id FROM ${table} WHERE token = ?`);
   const remove = connection.prepare(`DELETE FROM ${table} WHERE token = ?`);
 
@@ -51,7 +54,7 @@ export function createSessions(connection: Database.Database, options: SessionOp
     /** Create a session row for the user and set its cookie. */
     start(response: Response, userId: UserId): string {
       const value = randomBytes(32).toString("hex");
-      insert.run(value, userId);
+      insert.run(value, userId, nowIso());
       response.cookie(cookie, value, { httpOnly: true, sameSite: "lax", path: "/", maxAge });
       return value;
     },

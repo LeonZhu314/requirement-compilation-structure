@@ -275,10 +275,13 @@ class ContextWindow:
             history.append(item)
         return {'code_map': code_map, 'verification_history': history}
 
-    def compact(self):
+    def compact(self, force=False):
+        """`force`: compact even under the threshold (after the provider refused the conversation)."""
         before = size(self.state.messages)
         available = self.limit() - len(json.dumps(self.tools.schemas()).encode())
         threshold = int(available * self.profile.compact_ratio)
+        if force:
+            threshold = min(threshold, int(before * 0.6))
         if threshold <= 0:
             return None
         if before <= threshold:

@@ -151,8 +151,10 @@ def profile(**changes):
     base = load_profile(environment={})
     acceptance = {key: changes.pop(key) for key in list(changes) if key in vars(base.acceptance)}
     budget = {key: changes.pop(key) for key in list(changes) if key in vars(base.budget)}
-    return replace(base, acceptance=replace(base.acceptance, **{'visual': 'off', **acceptance}),
-        budget=replace(base.budget, **budget), **changes)
+    # No browser crawl in simulated rounds unless a test asks for it (tests/test_structure_check.py).
+    return replace(base, acceptance=replace(base.acceptance, **{'visual': 'off', 'structure_check': False, **acceptance}),
+        budget=replace(base.budget, **budget),
+        **{'draft': False, 'typecheck_after_edits': False, **changes})   # Scripted models write no draft; no real tsc.
 
 
 def make_agent(root, model, *, external=True, requirements=None, **changes):

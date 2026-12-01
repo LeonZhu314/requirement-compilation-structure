@@ -1,4 +1,4 @@
-# Historique des versions de l'agent (v1.0 → v1.30)
+# Historique des versions de l'agent (v1.0 → v1.54)
 
 Ce document retrace, version par version :
 - ce qui a changé et comment ça fonctionne ;
@@ -52,6 +52,21 @@ Un score « x/182 » affiché par Arcbench cumule les 6 sites de la compétition
 | v1.29 | PrestaShop | **18,8 %** (localement 30/32) | 131 min | 8,91 CNY | 19,4 M |
 | v1.29 | Stack Overflow | 60,7 % (localement 27/27) | 72 min | 4,94 CNY | 4,2 M |
 | v1.29 | Ctrip | annulé | — | — | — |
+| v1.30 | **total 6 sites** | **80,8 % (147/182)**, score 85,68 | 328 min | 32,58 CNY | 72,5 M |
+| v1.30 | 12306 | 89,8 % (features 83,9 %) | 124 min | 11,83 CNY | 28,2 M |
+| v1.30 | BookStack | 91,7 % | 10 min | 1,05 CNY | 1,1 M |
+| v1.30 | Ctrip | 66,0 % (features 50 %) | 64 min | 6,02 CNY | 12,7 M |
+| v1.30 | Keep | 90,9 % (100 % en v1.29) | 8 min | 1,08 CNY | 0,78 M |
+| v1.30 | PrestaShop | 71,9 % (18,8 % en v1.29) | 88 min | 8,83 CNY | 24,9 M |
+| v1.30 | Stack Overflow | **92,9 %** (60,7 % en v1.29) | 34 min | 3,76 CNY | 4,8 M |
+| v1.31 | Ctrip | 66,0 % (features 56,2 %) : run arrêté après 1 tour (deux erreurs 400 du fournisseur), connexion cassée | 30 min | 3,56 CNY | 3,4 M |
+| v1.32 | **Ctrip** | **76,0 %** (features 68,8 %, score 84,90) | 66 min | 5,02 CNY | 11,3 M |
+| v1.32 | **PrestaShop** | **93,8 %** (30/32, features 89,5 %, score 96,02) ; seulement 21/32 en local au tour 6 | 143 min | 9,44 CNY | 23,9 M |
+| v1.33 | **Ctrip** | **86,0 %** (43/50, features 81,2 %, score 94,32) | 94 min | 6,83 CNY | 17,1 M |
+| v1.35 | PrestaShop | **15,6 %** (5/32) alors que 31/32 en local : doublon « CLOTHES »/« Clothes » dans la navigation (voir v1.37) | 161 min | 10,45 CNY | 27,9 M |
+| v1.37 | PrestaShop | **90,6 %** (29/32, features 84,2 %, score 96,66) | 64 min | 6,09 CNY | 8,1 M |
+| v1.37 | Ctrip | 82,0 % (41/50, features 75 %, score 90,46) ; 141 requêtes principales, 1,0 appel par réponse | 80 min | 6,15 CNY | 11,8 M |
+| v1.39 | **12306 complet** (Arcbench complet) | **31,7 %** (45/142, features 29 %, score 31,96) ; la v1.39 a livré le tour 2 (48/142 en local) au lieu du tour 1 (69/142) | 161 min | 16,51 CNY | 27,0 M |
 
 La v1.23 a été envoyée sur les 6 sites de la compétition (scores Arcbench : BookStack 114,07, Keep 111,20, PrestaShop 92,11, Stack Overflow 89,19, Ctrip 31,10, 12306 0). La v1.22 n'a pas été envoyée seule ; ses corrections sont incluses dans la v1.23. Les v1.24 et v1.25 n'ont pas encore été mesurées. La v1.26 sur 12306 est restée bloquée (voir v1.27). La série v1.29 a lancé les 6 sites en même temps : le débit du fournisseur est tombé jusqu'à 46 tok/s, donc ses durées ne se comparent pas aux séries lancées site par site (analyse : `runs/arc-v129/ANALYSE_V129.md`).
 
@@ -571,8 +586,385 @@ La v1.23 a été envoyée sur les 6 sites de la compétition (scores Arcbench : 
     - Show/Hide qui change le type ;
   - **contrôle à blanc** du premier message sur les 6 sites : exigences entières, règles présentes, pas d'annonce de délégation, horloge sur 5 sites ;
   - **211 tests unitaires OK** (2 ignorés).
+- **Effet (Arcbench) :** 80,8 % au total (147/182). Stack Overflow passe de 60,7 à 92,9 %, PrestaShop de 18,8 à 71,9 %, et Ctrip atteint 66 % (30 % en v1.23). Keep recule de 100 à 90,9 % et 12306 de 91,8 à 89,8 %. Les runs sont nettement plus courts (Keep 8 min, BookStack 10 min, Stack Overflow 34 min).
+- **Statut :** remplacée par la v1.31.
+
+## v1.31 : causes des tests perdus sur Ctrip et PrestaShop, retour de tour plus parlant
+
+- **Méthode :** les `project.zip` v1.30 de Ctrip, PrestaShop et Keep ont été rejoués avec les vrais tests au banc local. Les scores sont identiques à ceux d'Arcbench : Ctrip 33/50, PrestaShop 23/32, Keep 10/11. Une contre-épreuve sur une copie de Ctrip, en ne corrigeant que 4 défauts de structure généraux, fait passer ce site **de 33 à 44/50**.
+- **Causes trouvées** (toutes générales) :
+  - **menu ouvert par un bouton** (« My account opens an account menu with Orders ») : une `<div>` sans `role="menu"`, et « Orders » en bouton au lieu d'un lien. 7 tests sur Ctrip ;
+  - **page ou zone nommée sans titre visible** (« Flight results », « Order confirmation », « Popular Products ») : `aria-label` seul ou fil d'Ariane, alors que les tests cherchent le titre. 4 tests sur Ctrip, 3 sur PrestaShop ;
+  - **message de validation sans `role="alert"`** dans la région du formulaire : 2 tests sur Ctrip ;
+  - **deux boutons pour la même action** sur la page des résultats (« Search flights » et « Update results ») : 1 test ;
+  - **message décrit par son sens mais formulé autrement** (« an insufficient-stock message » devenu « only 50 are available ») : 1 test sur PrestaShop ;
+  - **texte saisi sur plusieurs lignes** affiché sans ses retours à la ligne : 1 test sur Keep.
+  - Non retenu, pour ne pas surapprendre : sur Ctrip, les enregistrements nommés « Record … » sont une convention propre aux tests cachés de ce site, absente de ses exigences.
+- **Modifications :**
+  1. **Règles du workflow** (transmises aussi aux sous-agents) :
+     - une page ou zone que l'exigence dit ouverte ou affichée montre son nom en titre visible ;
+     - un menu ouvert par un bouton est un `role="menu"`, ses entrées vers des pages sont des liens, et le bouton porte `aria-haspopup` et `aria-expanded` ;
+     - un message de validation est une alerte dans la région de son champ, affichée seulement pendant l'erreur et une seule fois ;
+     - un message décrit par son sens reprend les mots de l'exigence ;
+     - une seule commande par action ;
+     - un texte sur plusieurs lignes garde ses retours à la ligne.
+  2. **Gabarit** :
+     - `MenuButton` (`widgets.tsx`) ;
+     - dans `form.tsx`, le message d'un champ devient son `role="alert"`, et `FormError` est réservé aux erreurs qu'aucun champ n'explique ;
+     - guide mis à jour.
+  3. **Générateur de tests** : une page ou zone annoncée se vérifie par son titre, un message de validation par `getByRole('alert')` dans la région de son champ, un menu par `getByRole('menu')`.
+  4. **Retour de tour plus parlant (temps et tokens)** : pour chaque échec, le retour inclut l'extrait de l'instantané d'accessibilité de la page autour des noms que le test cherchait (`page_excerpt`). Sur les runs v1.30, l'agent ouvrait le navigateur et lançait des commandes pendant environ 20 minutes par run pour voir ce que la page contenait à la place de l'élément attendu.
+- **Vérifications :**
+  - vrais tests rejoués sur les 3 projets ;
+  - contre-épreuve sur Ctrip : 44/50 ;
+  - sonde Playwright `probe-widgets` étendue : menu ouvert puis fermé avec Échap, entrée « Orders » en lien dans un `role="menu"`, alerte d'un champ trouvée dans sa région ;
+  - contrôle à blanc du premier message sur les 6 sites ;
+  - 212 tests unitaires OK (2 ignorés).
+- **Effet (Ctrip, Arcbench) :** 66,0 % en 30 min et 3,4 M tokens (64 min et 12,7 M en v1.30), mais le run n'est pas représentatif : il s'est arrêté après un seul tour de tests sur deux erreurs 400 du fournisseur, et chaque connexion plantait (voir v1.32).
+- **Statut :** remplacée par la v1.32.
+
+## v1.32 : connexion qui plantait et run arrêté par le fournisseur
+
+- **Constats (run Ctrip de la v1.31) :**
+  - **toutes les connexions échouaient** avec `NOT NULL constraint failed: sessions.created_at`. Le bloc de sessions du gabarit insérait `(token, user_id)` et comptait sur `DEFAULT CURRENT_TIMESTAMP`, alors que notre consigne d'horloge interdit `CURRENT_TIMESTAMP`. L'agent a donc redéclaré la table sans valeur par défaut, si bien que tous les tests qui se connectent tombaient en « Internal server error ». Deux de nos propres consignes se contredisaient ;
+  - **deux erreurs 400 du fournisseur**, à 18:03 puis 18:08, ont fini le run après un seul tour de vérification. Leur message ne disait pas pourquoi : la raison était masquée pour ne jamais afficher de secret. Renvoyer la même conversation après un 400 donne de nouveau un 400.
+- **Modifications :**
+  1. **Sessions** (`backend/src/lib/session.ts`) : `start()` fournit lui-même `created_at` avec l'horloge de l'application (`nowIso()`), et fonctionne avec une table déclarée sans valeur par défaut. Vérifié avec une table `sessions` sans `DEFAULT` : la session est créée à l'instant de l'horloge.
+  2. **Raison d'un refus** (`runtime/model.py`) : pour un 400 seulement, le message inclut l'explication du fournisseur. La clé de la configuration et celle du client sont masquées, de même que les adresses et tout ce qui ressemble à une clé. Les autres codes (401, 403…) gardent un message neutre, car leur corps peut renvoyer des identifiants. `ProviderError` porte désormais son `status`.
+  3. **Reprise après un 400** (`runtime/loop.py`) : la conversation est compactée de force (`compact(force=True)`, au moins 40 % plus petite), puis renvoyée une seule fois par session. Si le refus se répète, le tour s'arrête comme avant.
+- **Vérifications :** tests nouveaux (raison d'un 400 affichée sans la clé ni l'adresse ; conversation refusée compactée puis acceptée ; second refus qui arrête le tour) ; gabarit compilé ; 215 tests unitaires OK (2 ignorés).
+- **Effet (Ctrip, Arcbench) :** **76,0 %**, contre 66 % en v1.30 et v1.31. Accepté localement à 50/50 en 66 min. La reprise après un 400 a fonctionné. Ce 400 était en fait une coupure réseau en amont (« Upstream HTTP 400 … connection reset by peer ») : la compaction n'était pas nécessaire (voir v1.33).
+- **Statut :** remplacée par la v1.33.
+
+## v1.33 : entrées de menu, valeur choisie dans une suggestion, 400 passagers
+
+- **Méthode :** le `project.zip` v1.32 de Ctrip a été rejoué avec les vrais tests : 36/50 en local, 38/50 sur Arcbench. Les deux écarts sont des délais de démarrage du navigateur sur la machine locale.
+- **Constats :**
+  - **menu du compte (7 tests)** : l'agent a bien utilisé `MenuButton`, mais il a ajouté `role="menuitem"` au lien « Orders ». C'est correct au sens ARIA, mais le rôle `link` disparaît. Les tests attendent le standard : une entrée qui ouvre une page reste un lien, et une action (« Log out ») est un `menuitem`. Notre règle ne précisait pas de laisser le lien sans rôle. **Contre-épreuve** : retirer cet attribut fait passer Ctrip de **36 à 42/50** ;
+  - **suggestions** : la ville choisie remplissait le champ avec son libellé (« Guangzhou (CAN) ») au lieu de sa valeur (« Guangzhou ») ;
+  - **le 400 de la v1.32 était une coupure réseau en amont** que le relais renvoie avec le code 400 : il suffisait de renvoyer la requête.
+  - Non retenu, pour ne pas surapprendre : la convention « Record … » (propre aux tests cachés de Ctrip) et les onglets du dialogue de choix de ville.
+- **Modifications :**
+  - règle du workflow et bloc `MenuButton` : une entrée de page est un `<a>` sans `role`, et une action est un `<button role="menuitem">` ;
+  - règle des suggestions : le choix remplit le champ avec la valeur nommée par l'exigence, pas avec le libellé de la liste ;
+  - `retryable` (`runtime/model.py`) : un 400 dont la raison décrit une panne réseau (« upstream », « connection reset », « timed out »…) est renvoyé comme les autres erreurs passagères, sans compaction. La compaction reste réservée aux vrais refus.
+- **Vérifications :**
+  - contre-épreuve Ctrip : 42/50 ;
+  - sonde Playwright étendue : « Log out » trouvé comme `menuitem` et « Orders » comme lien dans le `role="menu"` ;
+  - test du 400 « upstream » renvoyé avec succès ;
+  - 215 tests unitaires OK. Le test `test_generated_tests_are_written_concurrently`, qui mesure des durées, a échoué une fois pendant que la machine était chargée (sonde en cours) ; il passe deux fois sur deux en isolation, et son code n'a pas été modifié.
 - **Effet :** non mesuré.
-- **Statut :** ✅ version actuelle (`outputs/agentnewv1.30.zip`).
+- **Statut :** remplacée par la v1.34.
+
+## v1.34 : revue de tous les échecs restants, comptes déclarés ajoutés aux données de départ
+
+- **Méthode :** revue des échecs encore présents sur la dernière application analysée de chaque site :
+  - 12306 v1.29 : 45/49 ;
+  - BookStack v1.29 : 12/12 en local, 11/12 sur Arcbench ;
+  - Stack Overflow v1.29 corrigé : 23/27 ;
+  - PrestaShop v1.30 : 23/32 ;
+  - Keep v1.30 : 10/11 ;
+  - Ctrip v1.32 corrigé : 42/50.
+- **Constats :**
+  - **piste écartée, mesure à l'appui** : les textes exacts semblaient la famille d'échecs la plus courante (5 sites). Une extraction automatique des messages énoncés par les exigences (« Then: <Message.> appears », « … show <Message.> »), comparée au code des 5 applications livrées, trouve **0 message absent** (15 sur 12306). Les échecs restants viennent de messages non affichés dans un parcours précis, ou décrits seulement par leur sens, cas déjà couvert par la règle de la v1.31. Un contrôle de texte par l'hôte n'apporterait donc rien ;
+  - **comptes déclarés absents** : PrestaShop (12 correspondances) et 12306 (23) associent un compte déclaré (`prestashop_user@example.com`, mot de passe ShopPass123!) à des comptes propres à chaque scénario (`prestashop_user+b389cfbdfd@example.com`…). `SEED_DATA.json` ne contenait que ces derniers, alors qu'un test se connecte avec le compte déclaré (PrestaShop REQ-6.1, en échec en v1.29 comme en v1.30) ;
+  - autres causes, déjà couvertes par les règles des v1.29 à v1.33 et pas encore mesurées : titres de pages nommées, menu ouvert au clavier, image dans une ligne, texte sur plusieurs lignes.
+- **Modification :** `seed_data()` (`runtime/requirements.py`) lit les correspondances « Scenario account identities: {...} » de toutes les exigences. Pour chaque compte déclaré absent des données de départ, il ajoute une copie de l'enregistrement d'un de ses comptes de scénario (mot de passe, nom, profil), avec l'identifiant déclaré à la place. C'est déterministe et ne coûte aucune requête. Effet sur les 6 sites : `prestashop_user@example.com` ajouté sur PrestaShop et `personal_center_user` sur 12306 ; rien ne change pour les 4 autres.
+- **Vérifications :** test unitaire (compte déclaré ajouté une seule fois, données inchangées sans correspondance) ; 217 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré.
+- **Statut :** remplacée par la v1.35.
+
+## v1.35 : arrêter de poursuivre un test local qui échoue à chaque tour
+
+- **Constats (run PrestaShop de la v1.32, 93,8 %, 143 min, 23,9 M tokens)** :
+  - le `project.zip` rejoué avec les vrais tests donne **30/32 en local**, comme Arcbench ;
+  - le test local `SCN-REQ-5.2-01` a échoué **aux 12 tours** de vérification, alors que le test caché de ce scénario passe : c'était un test généré erroné, jamais contesté. Dès le tour 8, il était presque le seul échec restant ; l'agent l'a poursuivi encore 20 minutes (19:51 → 20:10), jusqu'à l'arrêt pour stagnation, sans rien changer à ce que mesure l'évaluateur ;
+  - régression passagère au tour 10 (de 29 à 10 tests réussis), corrigée au tour suivant ;
+  - les 2 tests cachés perdus sont des valeurs nommées absentes (« Shipping cost », « Total » dans « Order details ») : la règle `NamedValue` existe, mais n'a pas été appliquée partout.
+- **Modifications** (`verification/driver.py`, `application_agent.py`) :
+  - `failure_streaks` : pour chaque scénario en échec, le nombre de tours d'affilée où il a échoué ;
+  - **retour de tour** : un scénario en échec depuis au moins 4 tours est nommé, et l'agent est invité à contester le test avec le texte de l'exigence, ou à ne corriger que si la cause est établie, puis à terminer ;
+  - **arrêt anticipé** (`persistent_only`) : quand il ne reste qu'au plus 2 échecs et que chacun a échoué à chacun des 6 derniers tours, l'hôte termine le travail et livre l'application telle quelle. Cela s'applique aux tours lancés par l'agent comme à ceux du pilote. Sur l'historique de ce run, l'arrêt se serait déclenché au tour 8 au lieu du tour 12, soit environ 20 minutes de moins.
+- **Vérifications :** tests unitaires (série de 7 tours sur un même scénario nommée puis arrêtée ; pas d'arrêt avant 6 tours, avec plus de 2 échecs restants ou quand un nouvel échec apparaît) ; 219 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré.
+- **Statut :** remplacée par la v1.36.
+
+## v1.36 : moins de requêtes et un préfixe plus léger
+
+- **Mesure** (Ctrip v1.32 et v1.33, PrestaShop v1.30, 12306 v1.27) :
+  - le temps du modèle représente 74 à 89 % de la durée totale, et il est égal, à la seconde près, aux tokens de sortie divisés par le débit ;
+  - le raisonnement représente **72 à 75 %** des tokens de sortie ;
+  - **l'agent fait 1,0 à 1,2 appel d'outil par réponse** ;
+  - chaque requête envoie 55 à 67 K tokens d'entrée, soit 97 % des tokens d'un run. Le préfixe fixe de Ctrip (exigences 85 Ko, descriptions des 15 images, prompt système, guide) en représente environ 40 K.
+  - Conclusion : **tokens ≈ requêtes × contexte** et **temps ≈ tokens de raisonnement**. Chaque réponse évitée économise environ 64 K tokens d'entrée et environ 1 750 tokens de raisonnement.
+- **Modifications :**
+  1. **Rappel de regroupement** (`runtime/loop.py`) : après 5 réponses d'affilée à un seul appel regroupable (lecture, recherche, modification, écriture, requête HTTP), l'hôte ajoute au dernier résultat un rappel unique : chaque réponse renvoie toute la conversation, il faut regrouper les lectures (`read_files`), les modifications (un seul `apply_patch`) et les écritures (`write_files`).
+  2. **Où se trouvent les noms en échec** (`verification/driver.py`, `source_hints`) : pour chaque échec, le retour de tour liste jusqu'à 4 lignes du code de l'application (`fichier:ligne: texte`) qui mentionnent les noms cherchés par le test. Sur les runs mesurés, l'agent passait 1 à 3 requêtes par tour à les chercher (`search_text`, puis `read_file`).
+  3. **Descriptions d'images plus courtes dans la tâche** : 1 200 caractères au lieu de 3 000 par image, coupées sur un mot. `view_image` renvoie la description complète depuis son cache, sans nouvel appel au modèle. Gain : environ 20 Ko par requête sur un site à 12-15 images, soit de l'ordre de 1 M tokens par run.
+- **Non fait, à mesurer d'abord** : couper le raisonnement (environ 60 % du temps) pour une partie des requêtes. Une version sans raisonnement (v1.10) avait été plus lente sur le site d'exemple ; l'effet sur le taux de réussite actuel est inconnu.
+- **Vérifications :** tests unitaires (lignes du code données pour un nom en échec ; rappel unique après 5 appels isolés ; description raccourcie de 5 000 à environ 1 400 caractères) ; 222 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré.
+- **Statut :** remplacée par la v1.37.
+
+## v1.37 : noms uniques sans tenir compte de la casse
+
+- **Constat (PrestaShop, v1.35 sur Arcbench : 15,6 %, alors que 31/32 en local au dernier tour) :**
+  - le `project.zip` rejoué avec les vrais tests donne 5/32 ;
+  - **une seule cause pour 27 tests** : le sous-menu de « CLOTHES » contenait un second lien « Clothes » vers la même page, masqué seulement par `opacity-0` (Playwright le considère quand même comme visible). Les tests cachés cherchent `/^CLOTHES$/i`, sans tenir compte de la casse : deux éléments. Nos tests générés, sensibles à la casse, ne le voyaient pas ;
+  - **contre-épreuve** : retirer ce lien fait passer le site de **5 à 28/32** ;
+  - la régression vient de la façon dont l'agent a construit son menu dans ce run, et non des changements des v1.33 à v1.35. L'arrêt anticipé de la v1.35 a fonctionné : arrêt au tour 8, avec 31/32 en local.
+- **Modifications :**
+  - **règle du workflow** : les noms se comparent sans tenir compte de la casse (« CLOTHES » et « Clothes » ne peuvent pas être deux liens de la même navigation ou page) ; un menu ne lie chaque destination qu'une fois ; un contenu masqué seulement par l'opacité ou un positionnement hors de l'écran compte comme présent ;
+  - **générateur de tests** : les entrées d'une navigation ou d'un menu sont localisées par un nom exact insensible à la casse (`/^Clothes$/i`), si bien qu'un doublon de casse fait aussi échouer nos tests locaux.
+- **Vérifications :** contre-épreuve PrestaShop 28/32 ; 222 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré.
+- **Statut :** remplacée par la v1.38. Elle contient la v1.36 (regroupement des appels, emplacements dans le code, descriptions plus courtes).
+
+## v1.38 : rôles cohérents entre les tests générés, textes repris mot pour mot
+
+- **Constat (Ctrip, v1.37 sur Arcbench : 82 %, 79 min, 11,8 M tokens) :**
+  - vrais tests rejoués sur le `project.zip` (`runs/arc-v137/99e936827ed5`) : **41/50** ;
+  - **7 échecs, une cause** : dans le menu « Account menu », « Orders » est un `<button>` sans rôle de menu, alors que les tests cachés cherchent un lien ;
+  - **nos tests générés se contredisaient** sur ce contrôle : un bouton dans SCN-4.3 et SCN-4.6, un lien ou un `menuitem` dans les autres. Aucune page ne satisfait tous ces tests ; l'agent a changé de rôle d'un tour à l'autre pendant 11 tours (43 à 46/50 en local) ;
+  - la cause du côté du générateur : son prompt disait « un contrôle sans rôle est un bouton, sauf une entrée d'un menu de navigation », et rien sur les menus ouverts par un contrôle ;
+  - **2 échecs de texte** (REQ-4.3) : « Chengdu → Guangzhou » au lieu de « Chengdu to Guangzhou », et « Changes allowed before departure. » avec un point final. Les tests cachés comparent le texte exact ;
+  - **contre-épreuve** (`runs/arc-v137/ctrip-fixed`, « Orders » en lien) : **46/50**. Les 2 échecs « Record » restent, car c'est une convention propre aux tests cachés.
+- **Modifications :**
+  1. **Conflits de rôle signalés par l'hôte** (`AcceptanceSuite.role_conflicts`, `driver.role_conflicts`) : l'hôte relève les noms que les tests générés comptés localisent avec des rôles cliquables différents (button, link, menuitem, tab ; `.or()` exclu). Quand un test en échec cherche l'un de ces noms, le retour de tour nomme le conflit et les scénarios de chaque côté. Il donne aussi la règle qui tranche (rôle indiqué par l'exigence, sinon : entrée de navigation ou de menu qui ouvre une page = lien, action de menu = `menuitem`, autre contrôle = bouton) et demande de contester les tests contraires.
+  2. **Générateur et relecteur de tests** : dans un menu ouvert par un contrôle, une entrée qui ouvre une page est un lien et une action est un `menuitem`. Un texte que le scénario dit affiché est vérifié par `getByText(texte, { exact: true })` dans la région nommée.
+  3. **Workflow** : un texte qu'un scénario dit affiché est repris mot pour mot, comme texte entier d'un élément, sans point ni symbole ajouté (« → » pour « to »). La section des règles fait 11 779 caractères, sous la limite de 12 000.
+- **Vérifications :** contre-épreuve Ctrip 46/50 ; 226 tests unitaires OK (2 ignorés). Le test de compaction de `test_agent_speed` calcule maintenant sa fenêtre à partir de la taille du prompt système.
+- **Effet :** non mesuré.
+- **Statut :** remplacée par la v1.39.
+
+## v1.39 : éléments dont l'exigence fixe le rôle, titres uniques, champ de recherche
+
+- **Constat (PrestaShop, v1.37 sur Arcbench : 90,6 %, 64 min, 8,1 M tokens, le run PrestaShop le plus court) :**
+  - vrais tests rejoués sur le `project.zip` (`runs/arc-v137p/202951477c3d`) : **29/32**, comme sur Arcbench ;
+  - **REQ-5.4** : l'exigence écrit `"Terms and conditions"(role=link)`, mais l'application en fait un `<button>`. Notre test généré qui cherchait le lien a été **écarté** (« disputed ») : il a été corrigé deux fois sans passer, et l'hôte l'a mis de côté ;
+  - **REQ-3.3** : deux titres « Shopping cart » sur la page du panier (le `h1` et le titre d'une `Section`) ;
+  - **REQ-5.5** : le champ de recherche s'appelle « Search our catalog » (texte de l'image) ; les tests cachés cherchent `searchbox` « Search », le mot de l'exigence. Les 6 usages nommés de `searchbox` dans les tests cachés des 6 sites utilisent « Search » ;
+  - **contre-épreuve** (`runs/arc-v137p/presta-fixed`, les trois défauts corrigés) : **32/32**.
+- **Modifications :**
+  1. **Un test qui échoue sur un élément dont l'exigence fixe le rôle et le nom n'est jamais écarté** (`AcceptanceSuite.stated_missing`, `dispute`). Le retour de tour l'indique : « The requirement states 'Terms and conditions' (role=link): render exactly that role and name… This test is right and is never set aside ».
+  2. **Workflow** : un même titre n'apparaît qu'une fois par page (une partie ne répète pas le titre de la page) ; un champ de recherche porte le mot que l'exigence utilise (« Search »), le texte vu sur une image ne servant que de placeholder.
+  3. La limite des règles transmises aux sous-agents passe de 12 000 à 14 000 caractères.
+- **Vérifications :** contre-épreuve PrestaShop 32/32 ; 227 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré.
+- **Statut :** remplacée par la v1.40. Elle contient la v1.38 (conflits de rôle entre tests générés, textes affichés mot pour mot).
+
+## v1.40 : exigences sans répétitions, livraison du meilleur tour (étape 1 tirée de lean v4.4)
+
+Première étape de `AMELIORATIONS_LEAN_V4.4.md` (points 1.4 et 2.5).
+
+- **Exigences raccourcies** (`runtime/requirements.py`, `shorten_repeats`) :
+  - dans le texte des exigences envoyé avec chaque requête, toute copie mot pour mot d'une ligne de plus de 80 caractères est réduite à ses 50 premiers caractères, suivis de « ... (same as earlier) ». La première copie reste entière, et le message le signale à l'agent ;
+  - **mesuré** sur le texte réellement envoyé : Ctrip −12 786 caractères (−15 %), PrestaShop −5 557 (−10 %), 12306 −3 680 (−4 %), Stack Overflow −3 %, Keep −2 %, BookStack 0 ;
+  - sur Ctrip, cela fait environ 3,5 K tokens de moins par requête, soit de l'ordre de 0,5 M tokens sur un run de 150 requêtes (environ 4 %). Le gain est modeste parce que les données de démonstration en JSON étaient déjà retirées (v1.29) ;
+  - les réglages de lean (120 et 80 caractères) n'économisaient que 10 % sur Ctrip.
+- **Livraison du meilleur tour vérifié** (`verification/driver.py`, `keep_best` ; `runtime/persistence.py`, `WorkspaceCheckpoints.restore`) :
+  - chaque tour de vérification lancé par l'agent crée maintenant un point de contrôle git ; avant, seuls les tours lancés par l'hôte en avaient un (Ctrip v1.37 : 1 point de contrôle pour 11 tours) ;
+  - quand un run se termine sans être accepté (stagnation, échecs persistants, budget) et qu'un tour antérieur passait plus de tests que le dernier, l'hôte restaure les fichiers de ce meilleur tour et les **revérifie depuis un état propre** ;
+  - la restauration n'est gardée que si cette vérification passe plus de tests que le dernier tour ; sinon, les fichiers du dernier tour sont remis ;
+  - si le budget de temps restant est inférieur à 3 minutes, rien n'est tenté ;
+  - la cause du résultat l'indique : « delivered the files of round N (X passing tests, Y in the last round) ».
+- **Vérifications :** 2 tests de bout en bout (un run qui finit moins bien livre son meilleur tour ; un run dont le dernier tour est le meilleur le garde) et 2 tests de déduplication ; 231 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.41. Elle contient les v1.38 et v1.39.
+
+## v1.41 : rôles de widget non écrits relâchés dans nos tests, règles de lean (étape 2)
+
+Deuxième étape de `AMELIORATIONS_LEAN_V4.4.md` (point 1.3 et priorité 3).
+
+- **Rôles de widget relâchés dans les tests générés** (`verification/acceptance.py`, `relax_roles`) :
+  - un `getByRole` de rôle `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab`, `treeitem` ou `switch` que les exigences n'écrivent nulle part (`role=...`) accepte aussi un lien ou un bouton : `X.getByRole('link', o).or(X.getByRole('button', o)).or(X.getByRole('menuitem', o))` ;
+  - le rôle d'origine reste accepté : les tests cachés de Ctrip utilisent `menuitem` pour « Log out », que l'exigence ne cite pas. Un rôle que l'exigence écrit reste strict (`tab` sur 12306 et Ctrip) ;
+  - appliqué à l'écriture d'un test généré et à chaque correction de relecture. Si le fichier relâché ne compile pas, le fichier d'origine est gardé. Un appel déjà placé dans un `.or()` n'est pas touché, et l'opération appliquée deux fois donne le même fichier ;
+  - les lignes relâchées ne comptent plus comme conflit de rôle (v1.38) ;
+  - c'est la cause des oscillations de Ctrip v1.37 (« Orders » exigé tantôt en bouton, tantôt en lien, tantôt en `menuitem`) ;
+  - vérifié : un fichier relâché, sur plusieurs lignes et avec des parenthèses dans les noms, compile et se liste avec Playwright (`npx playwright test --list`).
+- **Règles du workflow tirées du prompt de lean** (la section des règles passe à 13,4 K caractères, sous la limite de 14 000) :
+  - `textContent` colle les éléments voisins : séparer deux éléments de texte voisins par un espace (`{" "}` en JSX) ;
+  - un bouton d'envoi ne partage pas son nom avec un autre contrôle de la page (le « Sign in » de l'en-tête pendant que le formulaire est affiché) ;
+  - seule une boîte de dialogue ou une fenêtre ouverte (menu, suggestions, calendrier) recouvre la page, et elle se ferme une fois utilisée ; aucune barre fixe ne couvre un contrôle ;
+  - « Newest first » et « recent » se trient par un identifiant ou une séquence croissante, jamais par l'horodatage ; rouvrir ou réenregistrer un élément le remonte en tête ;
+  - une règle d'unicité sur les données d'un utilisateur s'applique à ses seuls éléments ; l'action d'entrée d'un parcours repart toujours de sa première étape ;
+  - un état purement visuel (barre repliée, vue liste ou grille, thème) appartient au visiteur (URL, cookie, localStorage), jamais à la base ;
+  - un titre cité dans la prose des exigences (`the title "..."`) est un titre avec exactement ce texte.
+- **Non repris** : « recréer un élément du même nom met à jour l'existant ». Les tests cachés utilisent un compte par cas, et cette règle contredirait les exigences qui rejettent un doublon.
+- **Vérifications :** tests unitaires (relâchement, rôle écrit gardé strict, opération stable si appliquée deux fois, règles présentes dans le workflow) ; 233 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.42. Elle contient les v1.38 à v1.40.
+
+## v1.42 : raisonnement par type de requête, mesurable (étape 3)
+
+Troisième étape de `AMELIORATIONS_LEAN_V4.4.md` (point 1.5).
+
+- **Constat :** notre profil demande déjà `reasoning: low` pour toutes les requêtes. C'est le réglage que lean a mesuré pour ses réparations (840 tokens de raisonnement au lieu de 7 109). Le levier restant est de couper le raisonnement (`none`) pour certains types de requêtes, comme lean le fait pour sa relecture finale.
+- **Tokens par type de requête** (`runtime/budget.py`, `usage_by_kind`) : requêtes, entrée, sortie et raisonnement sont comptés séparément pour `main`, `acceptance_generation`, `test_review`, `visual_fallback`, `visual_review` et `subagent`. Le décompte est conservé à la reprise d'une session, figure dans `run.json` (`reported_tokens.by_kind`) et s'ajoute à la ligne « Run breakdown » des journaux (par exemple « test_review: 32 req, out … (reasoning …) »). Jusqu'ici, on ne savait pas quelle part du raisonnement allait aux tests.
+- **Réglage `acceptance.test_reasoning`** (`inherit` par défaut, ou `none`, `low`…) : les requêtes qui écrivent et relisent les tests générés utilisent leur propre client du modèle avec ce raisonnement. La boucle principale n'est pas touchée.
+- **Archives :**
+  - `outputs/agentnewv1.42.zip` : profil livré, `test_reasoning: inherit`, donc même comportement que la v1.41, avec le décompte en plus ;
+  - `outputs/agentnewv1.42-tests-sans-raisonnement.zip` : identique, sauf `test_reasoning: none`. À comparer sur un même site.
+- **Ordre de grandeur attendu :** sur PrestaShop v1.37, les tests font 52 requêtes sur 174 (20 générations, 32 relectures) ; la génération a pris 402 s de temps réel, les relectures font partie des 626 s d'acceptation. Le gain possible est de quelques minutes par run. L'essentiel du temps du modèle reste dans la boucle principale (110 requêtes).
+- **Vérifications :** décompte par type et sa reprise, ligne du journal, client séparé seulement quand le profil le demande ; les deux profils se chargent ; 235 tests unitaires OK (2 ignorés).
+- **Effet :** à mesurer : v1.42 contre la variante, sur le même site.
+- **Statut :** remplacée par la v1.43. Elle contient les v1.38 à v1.41. Décision : le raisonnement reste en `low` partout (la variante sans raisonnement pour les tests n'est pas retenue).
+
+## v1.43 : contrôles de structure sans modèle (étape 4)
+
+Quatrième étape de `AMELIORATIONS_LEAN_V4.4.md` (points 1.1 et 1.2), dans `verification/structure.py`.
+
+- **Contrôle statique du code** : un lien ou un bouton dont l'exigence fixe le rôle et le nom (`"Terms and conditions"(role=link)`), que le JSX ne rend qu'avec un autre rôle, est signalé avec fichier et ligne.
+  - Reconnaît `<a>`, `<button>`, `<Link>`, les composants `...Button` et `...Link`, `role="..."` et `aria-label`.
+  - Ignore les entrées d'une navigation : le « Log in » de l'en-tête est un autre contrôle que le bouton du formulaire.
+- **Contrôle des pages rendues** : jusqu'à 20 pages atteintes sans connexion en suivant les liens depuis l'accueil (60 s au plus), lues comme arbres d'accessibilité (`aria_snapshot`). Sont signalés :
+  - 2 ou 3 contrôles de même rôle et de même nom, la casse ignorée, dans un même conteneur. Le conteneur retenu est le plus proche qui les contient tous les deux ; on ne remonte pas au-delà d'une zone nommée où le nom est unique (un « Continue » par étape). À partir de 4, c'est une liste (un « Add to cart » par carte), qui n'est pas signalée ;
+  - deux titres de même nom sur une page ;
+  - un même défaut présent sur plusieurs pages est regroupé en un seul constat qui nomme les pages.
+- **Mesuré sur les projets livrés** (vrais positifs et faux positifs) :
+
+| Projet | Statique | Pages rendues |
+|---|---|---|
+| PrestaShop v1.37 | « Terms and conditions » rendu en bouton ✅ | 2 titres « Shopping cart » ✅ |
+| PrestaShop v1.35 | rien | « CLOTHES »/« Clothes » dans la navigation, 17 pages ✅ |
+| PrestaShop v1.37 corrigé (32/32) | rien | rien |
+| Ctrip v1.37, Keep v1.30, Stack Overflow v1.29, 5 autres projets | rien | rien |
+
+  - Écarté après mesure : un contrôle des noms exigés absents des sources (que des faux positifs : noms construits à l'exécution, dates d'un calendrier, phrases tirées des étapes).
+- **Intégration** :
+  - après les tests d'acceptation de chaque tour, application lancée, une seule fois par révision des sources (environ 10 à 15 s) ;
+  - étape `structure` dans le rapport ; les constats n'entrent jamais dans le verdict ;
+  - les constats sont ajoutés au retour d'un tour en échec ;
+  - quand tous les tests passent, ils sont montrés **une fois** avant la fin (dans `run_acceptance_tests` et dans le pilote), comme les tests écartés ;
+  - réglage `acceptance.structure_check` (activé dans le profil livré) ;
+  - une erreur du contrôle lui-même est notée dans `structure_error`, jamais comme un défaut.
+- **Vérifications :** 5 tests unitaires reconstitués à partir des défauts réels (dont le parcours complet dans l'agent) ; 240 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.44. Elle contient les v1.38 à v1.42.
+
+## v1.44 : brouillon complet écrit par l'hôte avant la boucle (étape 5)
+
+Cinquième étape de `AMELIORATIONS_LEAN_V4.4.md` (point 2.1), dans `runtime/draft.py`, activée dans le profil livré (`loop.draft: true`).
+
+- **Fonctionnement :**
+  1. une requête « fondation », sans outils, avec le même message système et la même tâche que la boucle (même préfixe, donc mis en cache), plus les sources du gabarit. Elle renvoie d'abord le plan des pages (JSON), puis le backend (tables, données de démarrage, toutes les routes de l'API), `App.tsx` avec toutes les routes, les composants partagés et les fonctions d'appel de l'API ;
+  2. des requêtes « pages » en parallèle (3 pages par requête, 6 requêtes au plus), qui reçoivent la fondation et le plan de leurs pages ;
+  3. les fichiers, au format `<<<FILE chemin … FILE>>>`, sont écrits par l'outil `write_files` habituel, avec les mêmes protections. Un bloc coupé par la limite de sortie est ignoré ;
+  4. la boucle démarre ensuite avec un avis qui liste les fichiers du brouillon (« ni construit ni lancé ») et demande de commencer par `verify_application`.
+  - Si le plan manque, les pages sont déduites des imports de `App.tsx` qui n'ont pas été écrits (cas réel du premier essai Ctrip). Chaque réponse est gardée en artefact pour diagnostic. Les requêtes sont comptées à part (type `draft`).
+- **Mesuré avec le vrai modèle** (brouillon seul, sans la boucle, images de référence non décrites ; correction à la main des seules erreurs de typage que l'agent corrige en une étape ; vrais tests rejoués avec `eval.py`) :
+
+| Site | Brouillon | Erreurs de compilation | Vrais tests | Run complet de référence |
+|---|---|---|---|---|
+| Ctrip | 327 s, 4 requêtes, 253 K tokens | 1 (`string \| null`) | **45/50 (90 %)** | v1.37 : 41/50 en 80 min, 11,8 M tokens |
+| PrestaShop | 293 s, 5 requêtes, 268 K tokens | 2 (`bigint`) | **21/32 (66 %)** | v1.37 : 29/32 en 64 min, 8,1 M tokens |
+
+  - Les 5 échecs de Ctrip : 2 « Record » propres aux tests cachés, 2 dates du calendrier de retour, 1 texte des conditions.
+  - Les 11 échecs de PrestaShop : 7 viennent d'une seule cause (le bouton radio « Home » ne change pas d'état), 3 de la quantité du panier, 1 du « Logo ». C'est le travail de la boucle de réparation.
+- **Non fait (points 2.2 et 2.3) :**
+  - deux brouillons en parallèle : il faudrait un critère pour choisir sans tout construire. À reconsidérer si les runs montrent une forte variance entre brouillons ;
+  - réparations sans historique : après le brouillon, la conversation de la boucle part déjà presque vide (plus les 40 à 60 requêtes d'écriture), ce qui réduit déjà le contexte de chaque requête.
+- **Vérifications :** tests unitaires (lecture des blocs et du plan, plan de secours, groupes de pages, fichiers protégés jamais écrits, requêtes sans outils, avis dans la tâche, décompte `draft`) ; 243 tests unitaires OK (2 ignorés).
+- **Effet :** non mesuré sur Arcbench ; attendu : premier tour de vérification après environ 6 à 8 minutes au lieu de 27, et beaucoup moins de tokens.
+- **Statut :** remplacée par la v1.45. Elle contient les v1.38 à v1.43.
+
+## v1.45 : compétition Arcbench complète, 12306 d'abord
+
+- **Nouvelles données :** les fichiers `REQ&Tests/requirements<site>.md` contiennent toutes les specs Playwright de la compétition complète. Les suites sont reconstituées dans `runs/arcbench-full-tests/<site>/files`, avec helpers et fixtures, et `eval.py` y fonctionne aussi :
+
+| Site | Fichiers de test | Tests | Exigences envoyées (après raccourcissement) | Dans le message de tâche |
+|---|---|---|---|---|
+| 12306 | 93 | 142 | 260 K caractères | non (catalogue) |
+| Ctrip | 97 | 152 | 225 K | non (catalogue) |
+| PrestaShop | 55 | 86 | 116 K | oui |
+| Stack Overflow | 52 | 66 | 121 K | oui |
+| BookStack | 24 | 35 | 50 K | oui |
+| Keep | 16 | 33 | 44 K | oui |
+
+- **Constat 12306 complet (v1.39 : 31,7 %)** :
+  - le rejeu local des 142 vrais tests sur le `project.zip` donne **45/142**, exactement le score Arcbench ;
+  - **69 échecs, une cause** : la page d'accueil du centre personnel (ouverte par « My 12306 ») n'affiche pas la navigation « Personal center menu ». Elle n'existe que sur les sous-pages, alors que l'exigence la place sur cette page d'accueil. Notre test généré passait au tour 1, car il ne vérifiait pas le menu juste après le clic ;
+  - **ensuite** : case d'accord paraphrasée (6 tests), « Train Information » sans ses deux-points (13), lien « Login password » rendu en bouton (7), contenu d'onglet en région au lieu de `tabpanel` (7), même passager refusé quand un test refait sa préparation avec le même compte (17) ;
+  - **déroulement** : premier tour de tests à 82 min. Le tour 2 (161 min, 198 requêtes plus tard) passait 21 tests de moins que le tour 1, et c'est lui qui a été livré. L'arrêt « 150 requêtes sans record » a coupé le run après une seule réparation, avec 73 échecs restants. Génération des tests : 96 requêtes en 20 min. Relectures : 112 requêtes pour 13 corrections.
+  - **contre-épreuves** (copies corrigées à la main, vrais tests) : menu ajouté → **65/142** ; plus les autres défauts visés par les règles ci-dessous → **92/142**.
+- **Modifications générales :**
+  1. **Extraction du contrat** (`requirements/contract.py`) : noms jusqu'à 200 caractères au lieu de 80 (la case d'accord en fait 82, elle était ignorée) ; titres cités en prose (`the title "Train Information:"`, ponctuation comprise) ; tournure « a navigation landmark named "X" ». Sur les 6 sites complets, seulement 3 entrées ajoutées, toutes sur 12306 et toutes fondées.
+  2. **Contrôle statique** (`verification/structure.py`) :
+     - **noms presque recopiés** : une chaîne du code très proche d'un nom exigé, sans le nom exact, est signalée avec le texte trouvé. Exemples : la case d'accord, « Train Information » ;
+     - le rôle exigé présent n'importe où (navigation comprise) suffit ;
+     - correction d'un bug de la v1.43 : `<Link>` et `<Button>` seuls n'étaient plus reconnus.
+     - Sur 11 projets livrés : 4 constats, tous fondés, et aucun faux positif.
+  3. **Workflow** :
+     - le menu d'une section est sur toutes ses pages, page d'entrée comprise ;
+     - le contenu d'un onglet est un `tabpanel` nommé par l'onglet ;
+     - réajouter un élément d'un utilisateur sous le même nom le met à jour ; seul un autre nom réutilisant une clé unique est refusé (règle de lean, confirmée par les tests cachés).
+  4. **Gabarit** : bloc `Tabs` (onglets, `aria-selected`, `tabpanel` nommé) ; `Section` accepte `name`, quand l'exigence nomme la région autrement que son titre (région « Train Information », titre « Train Information: »).
+  5. **Générateur de tests** : après avoir suivi un lien, ce que le scénario dit visible est vérifié sur la page ouverte, avant toute autre navigation.
+  6. **Passage à l'échelle** :
+     - rappel unique après 60 requêtes sans tour de tests ;
+     - la règle « pas de nouveau record » accorde 3 requêtes par échec du meilleur tour (au moins 150) ;
+     - au plus 12 fichiers de tests relus par tour (les moins relus, puis ceux qui n'échouent qu'en partie) ;
+     - 16 générations de tests en parallèle au lieu de 8.
+  7. **Brouillon sur les grands sites** : il reçoit le texte complet des exigences (raccourci) quand la tâche ne porte que le catalogue, et peut écrire jusqu'à 32 K tokens par réponse, avec 10 requêtes de pages au plus.
+- **Déjà présent depuis la v1.40 :** la livraison du meilleur tour aurait rendu le tour 1 (69/142 en local) au lieu du tour 2.
+- **Vérifications :** 2 contre-épreuves sur 12306 complet (45 → 65 → 92/142) ; contrôles statiques sur 11 projets ; 13 nouveaux tests unitaires (`tests/test_full_scale.py`) ; suite complète OK.
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.46. Elle contient les v1.38 à v1.44.
+
+## v1.46 : suite de 12306 complet, puis Ctrip (analyse des tests et exigences, sans nouveau run)
+
+Analyse des 50 échecs restants de la contre-épreuve `fixed2` (92/142), puis comparaison systématique des rôles et noms localisés par les tests cachés avec le contrat extrait des exigences (`scratchpad/coverage_full.py`).
+
+- **Causes générales trouvées sur 12306 :**
+  - **stock par compte ignoré** (12 tests) : les données de démarrage disent « One independent business seat per booking account ». L'application a géré un stock global, épuisé par les tests précédents, et la réservation échouait (« no tickets available »). La note était dans `SEED_DATA.json`, mais l'agent l'a traitée comme une simple donnée ;
+  - **rôles écrits mais inconnus de l'extraction** : `group` (12306 ×5, Ctrip ×1), `spinbutton` (PrestaShop ×6), `timer` (Ctrip ×3) n'étaient pas dans la liste des rôles. Tous ces `"X"(role=…)` étaient ignorés du contrat ;
+  - **tournures non reconnues** : « an image … with accessible name "No orders" », « a list headed "Top destinations" », « exactly one selectable button named … » ;
+  - **messages exigés jamais écrits** : « Please enter a valid search condition. », « Order submitted successfully. », message de liste vide ;
+  - **même passager en double** : un même compte finissait avec deux « Passenger Example » (passeports différents). L'identité d'un élément d'un utilisateur est son nom ;
+  - **nom du compte hors de la région « Notice »** ;
+  - **correspondances en lignes de tableau** au lieu d'un `article` par plan ; échappement `\u2192` affiché tel quel dans le JSX ;
+  - **option par défaut « Please select »** absente de la liste « Nationality » ;
+  - **page de résultats qui garde l'ancienne date** après une nouvelle recherche (état React lu une seule fois au premier rendu).
+- **Ctrip complet :** 771 des 851 localisations des tests cachés sont dans le contrat. Les écarts sont surtout des titres de pages cités en prose, déjà couverts par une règle du workflow. Les « Record <numéro> », jugés propres aux tests cachés en Lite, sont **écrits dans les exigences complètes** (« Order entries are uniquely named Record <order number> »), comme « Answer by <display name> » sur Stack Overflow.
+- **Modifications :**
+  1. **Contrat** :
+     - 18 rôles ARIA ajoutés (`group`, `spinbutton`, `timer`…) ;
+     - noms accessibles d'images (« with accessible name "X" », le rôle étant le mot de rôle le plus proche) ;
+     - titres « headed "X" » ;
+     - un adjectif accepté devant le rôle (« one selectable button named »).
+     - Sur les 6 sites complets, les ajouts restent fondés et ne touchent que 12306. Couverture des localisations de 12306 : 349 → **360/408**.
+  2. **Contrôle statique** : les messages que les exigences citent (« shows the message "X" », « displays "X" ») et qu'aucun fichier ne contient mot pour mot sont signalés. Sur 12306 : 3 constats fondés ; sur 5 autres projets : aucun.
+  3. **Workflow**, 6 règles :
+     - les notes des données de démarrage sont des exigences, et une quantité donnée par compte se compte par compte ;
+     - ce qu'une région nommée affiche est dans cette région ;
+     - le type d'élément donné à chaque item (article…) est respecté, avec l'identifiant comme texte exact de son élément ;
+     - liste déroulante sur sa valeur par défaut indiquée ;
+     - caractère réel plutôt qu'un échappement `\u` dans le texte JSX ;
+     - une page qui reste affichée relit ses paramètres quand l'URL change.
+     - Également : les éléments nommés par un motif (« Record <order number> ») portent exactement ce nom ; un même nom réajouté met à jour l'élément.
+- **Vérifications :** 4 nouveaux cas de tests unitaires ; suite complète OK.
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.47. Elle contient les v1.38 à v1.45.
+
+## v1.47 : régions nommées en prose (PrestaShop, Ctrip, Stack Overflow complets)
+
+Comparaison des localisations des tests cachés avec le contrat, sur les quatre autres sites complets.
+
+- **Cause :** deux tournures de prose n'étaient pas reconnues :
+  - « Account overview is a **named** region. », 9 localisations PrestaShop ;
+  - le pluriel « Flight details and Baggage carousel are named regions », « Add traveler, Add address … and Edit traveler forms are named regions » (Ctrip).
+- **Modifications du contrat :**
+  1. « is a named region / status » est accepté.
+  2. Listes au pluriel « A, B and C are named regions » : une entrée par nom, et le nom commun final (« forms », « panels »…) est retiré.
+  3. Les rôles de conteneur (region, navigation, status…) sont exclusifs. Un rôle tiré de la prose est écarté quand le même nom a ailleurs une annotation explicite `(role=…)` d'un autre conteneur. Exemple : « Breadcrumb » est dit région en prose mais `"Breadcrumb"(role=navigation)` ailleurs, et les tests utilisent `navigation`.
+- **Effet sur les 6 sites :**
+  - ajouts : Ctrip +1, PrestaShop +4, Stack Overflow +1, 12306, BookStack et Keep inchangés ;
+  - tous les ajouts sont fondés, et le seul retrait est la région « Breadcrumb » de PrestaShop.
+  - Couverture : Stack Overflow 259/270, BookStack 84/90, Keep 56/57. Le reste est fait de titres de données ou de pages, déjà couverts par une règle du workflow.
+- **Vérifications :** 1 nouveau cas de test unitaire ; suite complète OK.
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.48. Elle contient les v1.38 à v1.46.
 
 ---
 
@@ -594,3 +986,237 @@ La v1.23 a été envoyée sur les 6 sites de la compétition (scores Arcbench : 
 4. **Chaque correction reste générique.** Les sites ne servent qu'au diagnostic. Les règles extraites automatiquement (zones nommées, contrôles dans leur zone) ont été vérifiées sur les 6 sites de la compétition.
 
 Détails par run : `SUIVI_RUNS_LOCAUX.md` ; problèmes des runs v1.17 : `PROBLEMES_RUN_LOCAL_V117.md` ; recherche et pistes : `PROPOSITIONS_AMELIORATION_V1.md`, `RECHERCHE_ACCELERATION_AGENT.md`.
+
+## v1.39.1 : correctif mémoire de la v1.39 (Ctrip complet tué par SIGKILL)
+
+- **Constat (Arcbench, Ctrip complet) :**
+  - `main.py` est tué par le signal 9 à 13:26, environ 1 h 50 après le début, pendant « reviewing 78 failing generated test files » du round 3 ;
+  - au round 2, 85 relectures étaient passées.
+- **Cause :** chaque relecture qui corrige un test lance une compilation `playwright test --list`, un processus Node de 200 à 300 Mo. Les relectures partent toutes en même temps, et seul le pool de threads (jusqu'à 32) limitait ces processus. La mémoire du conteneur a été dépassée.
+- **Modification :** `COMPILE_CONCURRENCY = 3` dans `acceptance.py`, avec un sémaphore sur les exécutions `--list`. Les appels au modèle restent parallèles, et les runs de tests complets ne changent pas.
+- **Vérifications :**
+  - tests d'acceptation et de vérification de la v1.39 OK (17) ;
+  - essai direct : 20 compilations lancées ensemble, 3 au plus en cours.
+- **Deuxième correctif, même archive :** « template application server exited before becoming ready (code=2) » sur un site caché.
+  - Le runner exécute `deploy.sh` : `npm install`, `npm run build`, puis `npm run start`. Le code 2 est celui de `tsc` quand il trouve des erreurs de type : le build échoue et le serveur ne démarre jamais.
+  - La v1.39 livre toujours le **dernier** état du workspace, même quand ce dernier round avait échoué au build ou au démarrage, ou quand les fichiers ont changé après le dernier round.
+  - **Modification :** `deliver_usable()` dans `driver.py`, avec `WorkspaceCheckpoints.restore()` repris de la v1.40.
+    - Le cas traité : un run non accepté dont le dernier état n'a pas démarré, ou dont les fichiers non vérifiés ne compilent plus.
+    - Les fichiers du meilleur round qui avait démarré sont alors restaurés, revérifiés à partir d'un état propre, puis livrés.
+    - Si cet état ne démarre plus, l'état final est remis.
+    - Rien ne change quand l'état final construit et démarre.
+- **Vérifications :**
+  - 3 nouveaux tests (`tests/test_deliver_usable.py`) : restauration, retour à l'état final, état conservé ;
+  - suite v1.39 : 220 tests OK. Deux modules ne s'importent pas, car `scripts/evaluate.py` n'est pas dans le zip ; c'était déjà le cas avant.
+  - essai direct de la limite de compilation : 3 au plus.
+- **Statut :** `outputs/agentnewv1.39.1.zip` : la v1.39 plus ces deux correctifs, avec 3 fichiers modifiés et 1 test ajouté. La v1.47 garde `keep_best` (v1.40). Elle a encore le risque mémoire, puisque la génération compile jusqu'à 16 tests en parallèle ; ce n'est pas corrigé.
+
+## v1.39.2 : la v1.39.1 livre toujours son meilleur round
+
+- **Demande :** que la v1.39 rende toujours sa meilleure version, et non la dernière.
+- **Modification :** `deliver_usable()` devient `deliver_best()` dans `driver.py`, sur le principe de `keep_best` de la v1.40.
+  - Il s'applique à un run non accepté : échec fonctionnel, budget épuisé ou erreur du fournisseur. Un run accepté ne change pas.
+  - Les fichiers du round qui a fait passer le plus de tests sont restaurés et revérifiés à partir d'un état propre. Ils ne sont gardés que s'ils passent plus de tests que les derniers fichiers ; sinon, les derniers fichiers sont remis.
+  - Des derniers fichiers qui ne construisent pas ou ne démarrent pas comptent −1, ce qui couvre le code 2 de `tsc`.
+  - Des fichiers modifiés après le dernier round sont jugés par leur build.
+- **Vérifications :**
+  - 6 tests dans `tests/test_deliver_best.py` ;
+  - suite de la v1.39 : 223 tests OK, sans les deux modules qui demandent `scripts/evaluate.py`, absent du zip.
+- **Statut :** `outputs/agentnewv1.39.2.zip`. Il contient le correctif mémoire (3 compilations au plus) et `deliver_best`. Il remplace la v1.39.1, qui reste disponible.
+
+## v1.48 : les deux correctifs de la v1.39.2 dans la version actuelle
+
+Ce sont les deux incidents Arcbench de la v1.39 (voir v1.39.1 et v1.39.2).
+
+1. **Mémoire :** `COMPILE_CONCURRENCY = 3` dans `acceptance.py`, sur les exécutions `playwright test --list`.
+   - Dans la v1.47, la génération des tests lançait jusqu'à 16 compilations à la fois (`GENERATION_CONCURRENCY`), et les relectures jusqu'à 12.
+   - Chaque compilation est un processus Node de 200 à 300 Mo. Ctrip complet avait été tué par SIGKILL pour cette raison.
+2. **Livraison du meilleur round** (`keep_best`) :
+   - **Un seul round qui a démarré suffit.** Avant, il en fallait 2 : avec un seul round utilisable et un dernier état cassé, rien n'était restauré.
+   - **Des derniers fichiers qui ne construisent pas ou ne démarrent pas comptent −1.** C'est le cas « template application server exited before becoming ready (code=2) » (`tsc`).
+   - **Des fichiers modifiés après le dernier round sont jugés par leur build.**
+   - **Le round restauré doit avoir démarré** pour être gardé.
+   - **Une erreur du fournisseur déclenche aussi la restauration.**
+- **Vérifications :**
+  - `tests/test_keep_best.py`, 7 cas : meilleur round, dernier gardé, build cassé, round restauré qui ne démarre plus, fichiers modifiés après le dernier round, run accepté inchangé, limite de compilation ;
+  - suite complète : 258 tests OK.
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.49. Elle contient les v1.38 à v1.47.
+
+## v1.49 : Ctrip complet, analyse des tests cachés sur le projet v1.39
+
+Le projet livré par le run v1.39 a été tué au round 3. Avec les 152 tests cachés de `REQ&Tests`, il passe **21/152** (`runs/arcbench-full-tests/eval/v139-ctrip`).
+
+Contre-épreuve `fixed1`, avec 2 corrections faites à la main : **78/152** (`eval/v139-ctrip-fixed1`).
+
+- **Causes générales :**
+  - **« one Log in and Register link in Global navigation »** : l'agent a fait un seul lien nommé « Log in and Register ». Les tests veulent deux liens, « Log in » et « Register », et tous ceux qui se connectent passaient par le premier : **80 tests**.
+  - **`"Economy fare"(role=group)` écrit en `<Section>`**, c'est-à-dire une région : **20 tests**. Le contrôle statique ne jugeait que les liens et les boutons. Le même défaut existe sur 12306 : « Login », annoncé `dialog`, était une `Section` (4 tests).
+  - **Textes « Libellé: valeur »** (« Order total: ¥530 », « Passengers: 1 ») rendus en deux éléments, et valeurs annoncées seules (« +86 ») noyées dans une phrase. Les tests lisent le texte entier d'un élément : environ **20 tests**.
+  - **Messages de validation sans guillemets**, sous la forme « Then: X alert appears » (14 messages sur Ctrip). Le contrôle des messages ne lisait que les messages entre guillemets.
+  - Le reste vient surtout d'une application inachevée (« Account security », « Airport guide »…), ainsi que de commandes nommées « Order <n> » au lieu de « Record <n> », déjà couvert par une règle de la v1.46.
+- **Modifications :**
+  1. **Contrat** : « one A and B link/button/tab » donne deux entrées quand l'un des noms est annoté seul ailleurs avec ce rôle. Sur les 6 sites, seul Ctrip est concerné (« Log in »). « a Terms and Conditions link » reste un seul lien.
+  2. **Contrôle statique `container_findings`** : un rôle de conteneur annoncé (group, dialog, region, navigation…) que les sources rendent avec un autre rôle. Il connaît `Section`, `NamedValue`, `NavMenu`, `Tabs`, `Dialog`, les balises natives et `<legend>`. Il trouve « Economy fare » sur Ctrip et « Login » sur 12306.
+  3. **Messages** : la forme « Then: X alert/status/message appears » est contrôlée. Les formules descriptives qui commencent par un article sont exclues. Sur le projet Ctrip, il trouve 3 messages jamais écrits.
+  4. **Contrôle `label_findings`** : un libellé que les exigences écrivent « Libellé: valeur » mais que les sources affichent sans les deux-points. Sur Ctrip, il trouve « Order total » et « Passengers » ; aucun faux positif sur 12306. Le test caché de 12306 lit d'ailleurs « Total travel time: 2100 minutes » tel quel.
+  5. **Workflow**, 3 règles :
+     - le rôle annoncé est celui de l'élément ;
+     - « A and B link » désigne deux contrôles ;
+     - un texte « Libellé: valeur » est le texte exact d'un seul élément, et une valeur annoncée seule a son propre élément.
+- **Vérifications :** 4 nouveaux cas de test unitaires ; suite complète OK.
+- **Effet :** non mesuré sur Arcbench.
+- **Statut :** remplacée par la v1.50. Elle contient les v1.38 à v1.48.
+
+## v1.50 : quota du fournisseur (429) et sorties en erreur
+
+- **Constat (Arcbench, Ctrip complet, v1.49) :** `main.py` « returned non-zero exit status 1 » au bout de 6 minutes.
+  - Le log montre `RateLimitError (status=429, attempts=3)` : le point d'accès du modèle a limité le débit.
+  - À ce moment partaient en même temps les 10 pages du brouillon et 11 descriptions d'images.
+  - L'agent a fait 3 tentatives en 6 secondes, puis a abandonné (`provider_error`).
+  - Le brouillon est resté partiel : `App.tsx` importe des pages jamais écrites, et le build échoue.
+  - Aucun appel d'outil n'avait eu lieu, donc pas de livraison tolérante : code 1.
+- **Modifications :**
+  1. **429** (`model.py`) : des tentatives propres, en plus de `max_retries`.
+     - Attentes de 15, 30, 60, 120 puis 240 s (environ 8 minutes), plus 0 à 25 % d'aléa pour que les requêtes parallèles ne reviennent pas ensemble.
+     - `Retry-After` est respecté, plafonné à 300 s ; une valeur de 0 relance immédiatement.
+     - Au-delà, l'erreur du fournisseur est signalée comme avant.
+  2. **Sortie de `main.py`** :
+     - une exception imprévue après le début du travail affiche son traceback, puis livre les fichiers avec le code 0 en mode tolérant ;
+     - une `ValueError` survenue pendant la génération ne passe plus pour une erreur de configuration (code 2) ;
+     - une vraie erreur de configuration, avant tout travail, garde le code 2.
+  3. **Robustesse :**
+     - une erreur de la revérification du meilleur round remet les derniers fichiers ;
+     - `keep_best` ne fait jamais échouer le run ;
+     - une erreur du contrôle statique est enregistrée sans arrêter le round.
+  4. **Lecture des exigences tolérante** (`node_texts`) : description absente ou numérique, étape écrite en texte simple, scénario vide. Ces formes faisaient planter `contract()` au démarrage. Le contrat reste identique sur les 6 sites.
+- **Vérifications :** tests ajoutés (429 attendu puis réussi, 429 persistant, codes de sortie de `main()`, formes d'exigences atypiques) ; suite complète OK.
+- **Conseil d'usage :** ne pas lancer trop de sites en même temps sur la même clé : le quota est partagé.
+- **Statut :** remplacée par la v1.51. Elle contient les v1.38 à v1.49.
+
+## v1.39.3 : la v1.39.2 attend sur un quota dépassé (429)
+
+- **Constat (Arcbench, Ctrip complet, en parallèle du run v1.50 avec la même clé) :** à 16:20, après 7 appels d'outils, `RateLimitError (status=429, attempts=3)`. L'agent n'avait encore rien écrit, et le run s'est terminé sans application.
+- **Modification :** la même gestion du 429 que la v1.50 (`model.py`) : 15, 30, 60, 120 puis 240 s d'attente avec de l'aléa, et `Retry-After` respecté. Le test associé est ajouté dans `tests/test_runtime_model.py`.
+- **Vérifications :** suite de la v1.39, 224 tests OK.
+- **Statut :** `outputs/agentnewv1.39.3.zip` = v1.39 + limite de compilation + `deliver_best` + attente sur 429.
+
+## v1.51 : plus de raisonnement là où une requête décide beaucoup
+
+- **Demande :** adapter le raisonnement pour obtenir de meilleurs résultats avec moins de réparations.
+- **Choix :** pas selon la taille du site. Les gros sites ont le plus de requêtes, donc un raisonnement plus élevé y coûterait le plus. Le niveau monte seulement pour deux types de requêtes :
+  - **le brouillon**, une requête qui fixe la structure de toute l'application ;
+  - **le tour de réparation qui suit un round sans nouveau test réussi**, quand l'agent tourne en rond.
+
+  Les autres requêtes (lectures, petites corrections, tests) restent en `low`.
+- **Sonde** (`scripts/probe_reasoning.py`, 2 requêtes par niveau, `deepseek-flash`, 2026-11-30). Même réponse aux trois niveaux.
+
+  | Niveau | Tokens de raisonnement |
+  |---|---|
+  | low | ~1 040 |
+  | medium | ~1 750 (+70 %) |
+  | high | ~1 760 |
+
+  Le fournisseur distingue low et medium, mais high n'ajoute rien.
+- **Modifications :**
+  - réglages `loop.draft_reasoning` et `loop.repair_reasoning` (`inherit` par défaut), surchargés par les variables d'environnement `DRAFT_REASONING` et `REPAIR_REASONING` ;
+  - le brouillon utilise son client dédié ;
+  - le driver passe l'agent sur un client `repair_reasoning` pour le seul tour qui suit un round sans progrès, puis remet le modèle de l'agent. L'événement `repair_reasoning` est enregistré.
+- **Archives :**
+  - `outputs/agentnewv1.51.zip` : `inherit`, donc le même comportement que la v1.50 ;
+  - `outputs/agentnewv1.51-medium.zip` : identique, avec `DRAFT_REASONING="medium"` et `REPAIR_REASONING="medium"` dans le `.env`.
+
+  À comparer sur un même site, lancés l'un après l'autre (quota partagé). 12306 complet est conseillé (base v1.39 : 31,7 %).
+- **Vérifications :** 3 tests (`tests/test_reasoning_levels.py`) ; suite complète OK.
+- **Statut :** remplacée par la v1.52. Elle contient les v1.38 à v1.50.
+
+## v1.52 : raisonnement high aux trois endroits décisifs
+
+- **Demande :** du raisonnement high aux meilleurs endroits, au choix de l'agent.
+- **Choix :** high seulement pour les requêtes peu nombreuses dont une erreur coûte cher. La boucle de l'agent (lectures, petites corrections) et la génération des tests restent en `low`.
+
+  | Endroit | Réglage | Raison |
+  |---|---|---|
+  | Brouillon | `loop.draft_reasoning: high` | une requête fixe la structure de toute l'application |
+  | Réparation après un round sans nouveau test réussi | `loop.repair_reasoning: high` | l'agent tourne en rond ; il faut changer d'hypothèse |
+  | Relecture des tests générés en échec | `acceptance.review_reasoning: high` (nouveau) | décide si le test ou l'application a tort ; au plus 12 fichiers par round |
+
+  Le dernier cas est fréquent : une erreur de relecture réécrit un test correct, ou garde un test faux qui pousse l'agent à casser l'application (v1.13, v1.17).
+- **Mesure :** sur `deepseek-flash`, high coûte comme medium (~1 760 tokens de raisonnement contre ~1 040 en low, sur la sonde).
+- **Modifications :**
+  - nouveau réglage `acceptance.review_reasoning` (variable d'environnement `REVIEW_REASONING`) ;
+  - l'agent crée un client de relecture et le donne au vérificateur ;
+  - la relecture d'un round et celle des contestations l'utilisent. La génération garde `test_reasoning`.
+  - Le profil livré met les trois réglages à `high`. `DRAFT_REASONING`, `REPAIR_REASONING` et `REVIEW_REASONING` dans le `.env` peuvent les remettre à `inherit` (low) sans toucher au profil.
+- **En contrepartie, moins d'appels.** Sur 12306 complet (v1.39), il y a eu 568 requêtes : 348 de la boucle, 112 relectures, 96 générations et 12 descriptions d'images. La boucle a fait 362 appels d'outils pour 348 requêtes, dont 145 `run_command`, presque toujours un seul par requête (~74 K tokens d'entrée chacune).
+  1. **Contrôle de types après chaque modification de code** (`loop.typecheck_after_edits: true`) : quand une réponse modifie des `.ts`, `.tsx`, `.js` ou `.jsx`, l'hôte lance une fois le contrôle TypeScript, mis en cache par révision et limité à 120 s. Il joint le verdict au dernier résultat de la réponse (`typecheck` : passed, ou les premières erreurs), en précisant à l'agent qu'il n'a plus besoin de lancer `tsc` lui-même. Cela supprime le cycle « écrire, puis requête de compilation ».
+  2. **Rappel de regroupement :** il s'applique aussi à `run_command` (commandes enchaînées avec `&&`) et se déclenche après 3 appels isolés au lieu de 5.
+  3. **Relectures :** au plus 8 fichiers par round au lieu de 12, puisqu'elles raisonnent en high.
+  - Écarté : regrouper la génération des tests sur plusieurs exigences par requête. Cela casserait la correspondance « un fichier par exigence » dont dépendent la relecture et la couverture.
+- **Vérifications :** tests ajoutés dans `tests/test_reasoning_levels.py` (réglages, modèles du brouillon, de la réparation et de la relecture, contrôle de types une fois par réponse et pas pour un `.md`) ; suite complète OK.
+- **Effet :** non mesuré sur Arcbench. À comparer avec la v1.50 ou la v1.51 (low partout) sur 12306 complet, avec des runs lancés l'un après l'autre. Dans « Run breakdown », regarder le nombre de requêtes `main`, les `run_command` et la durée.
+- **Statut :** remplacée par la v1.53. Elle contient les v1.38 à v1.51.
+
+## v1.53 : conditions d'arrêt (paliers, nombre de rounds, durée) et livraison du meilleur round
+
+- **Demande :**
+  - après un round à plus de 90 %, 2 rounds de plus au maximum ;
+  - à 80 %, 3 rounds de plus ;
+  - un nombre maximal de rounds ;
+  - une durée maximale qui laisse se terminer le dernier round d'acceptation, puis rend le meilleur.
+- **Paliers** (`NEAR_DONE_TIERS = ((0.9, 2), (0.8, 3))`, `driver.py`) : on regarde le meilleur round, c'est-à-dire le premier à atteindre le maximum de tests réussis.
+  - S'il a passé au moins 90 % de ses tests, la réparation s'arrête après 2 rounds sans nouveau test réussi ; à partir de 80 %, après 3. Une égalité ne compte pas comme un progrès.
+  - Un nouveau meilleur round relance le décompte.
+  - Les rounds dont l'application n'a pas démarré ne comptent pas, et les tests contestés sont exclus du total.
+  - Le résumé de chaque round garde désormais `total`.
+  - La cause affichée est « near done: round N passed X of Y tests and the K rounds since added none ».
+- **Nombre de rounds** : `budget.max_verification_rounds: 12` (avant : 0, pas de limite). Il compte les rounds du driver et ceux que l'agent lance avec `run_acceptance_tests`. Atteint, il termine le tour de l'agent.
+- **Durée** : `budget.deliver_after_seconds: 10800` (3 h), une échéance douce, différente de `wall_seconds` qui coupe net. Une fois passée :
+  - l'agent ne fait plus de nouvelle requête ;
+  - un round d'acceptation en cours se termine ;
+  - aucun nouveau round n'est lancé, sauf si aucun n'a jamais démarré ;
+  - `keep_best` restaure les fichiers du meilleur round et les livre sans les revérifier, puisque ce sont exactement les fichiers mesurés.
+- **Réglage sans toucher au profil :** `MAX_VERIFICATION_ROUNDS` et `DELIVER_AFTER_SECONDS` dans le `.env` (0 = pas de limite).
+- **Dans tous les cas d'arrêt,** `keep_best` livre le meilleur round s'il fait mieux que les derniers fichiers.
+- **Vérifications :** tests ajoutés (paliers 90 % et 80 %, rounds qui ne démarrent pas, échéance du budget, boucle sans requête après l'échéance, meilleur round livré sans nouveau round) ; suite complète OK.
+- **Statut :** remplacée par la v1.54. Elle contient les v1.38 à v1.52.
+
+## v1.54 : retour au meilleur round après une forte régression
+
+- **Demande :** repartir du meilleur round quand un round baisse de plus de 25 % par rapport au nombre total de tests.
+- **Constat qui le justifie :** sur 12306 complet (v1.39), le round 1 passait 69/142 et le round 2 seulement 48/142. La réparation a continué à partir des fichiers les moins bons.
+- **Règle** (`regression`, `driver.py`, `ROLLBACK_DROP = 0.25`) : le dernier round a passé plus de 25 % du total des tests de moins que le meilleur round précédent. Exemple sur 142 tests : 69 puis 33 déclenche, 69 puis 34 non.
+  - Les rounds dont l'application n'a pas démarré ne déclenchent rien : l'agent voit ses erreurs de build.
+  - Les petites baisses sont laissées à l'agent.
+- **Retour en arrière** (`roll_back`), avant le tour de réparation suivant. Il vaut pour les rounds du driver comme pour ceux que l'agent lance avec `run_acceptance_tests`.
+  1. Un point d'arrêt est créé sur les fichiers actuels.
+  2. Les fichiers du meilleur round sont restaurés, et l'empreinte des fichiers est vérifiée.
+  3. Les modifications annulées sont conservées sous forme de patch (`git diff`) dans un artefact.
+  4. L'agent est prévenu en tête de son retour d'information : « ROLLBACK: round N passed X of Y tests, D fewer than round B… ». Le message donne la liste des fichiers annulés et le patch à lire avec `read_artifact`. La consigne est de relire les fichiers, puis de réappliquer une à une les parties utiles, en vérifiant chacune.
+  - Si les fichiers sont déjà ceux du meilleur round, rien n'est refait : pas de double annonce entre le round de l'agent et celui du driver.
+  - L'événement `rolled_back` est enregistré.
+- **Paliers d'arrêt revus** (demande, remplace ceux de la v1.53) : `NEAR_DONE_TIERS = ((0.9, 0), (0.8, 2))`.
+  - Un round qui passe au moins 90 % de ses tests arrête la réparation tout de suite, même le premier.
+  - À partir de 80 %, la réparation s'arrête après 2 rounds sans nouveau test réussi.
+  - Le meilleur round est toujours livré (`keep_best`).
+  - Le plafond de 12 rounds et l'échéance de 3 h restent.
+- **Modifications :** `WorkspaceCheckpoints.difference()` (noms de fichiers et patch entre deux commits) ; `regression()` et `roll_back()` dans `driver.py`, appelés par le driver et par `acceptance_now`.
+- **Vérifications :** 3 tests (`RollbackTests` : seuil des 25 %, restauration avec patch conservé et pas de double retour, petites baisses et build cassé ignorés) ; suite complète OK.
+- **Statut :** ✅ version actuelle (`outputs/agentnewv1.54.zip`). Elle contient les v1.38 à v1.53.
+
+## v1.50.1 : v1.50 + arrêts et livraison (sans les changements de raisonnement ni d'appels)
+
+- **Demande :** une variante de la v1.50 qui garde les arrêts et la livraison des v1.53 et v1.54, sans le raisonnement high ni la réduction d'appels de la v1.52.
+- **Construction :** à partir de `agentnewv1.54.zip`, avec 4 fichiers changés. Le code des réglages retirés reste présent mais inactif ; le comportement est celui de la v1.50 sur ces points.
+  - `config.yaml` : `draft_reasoning`, `repair_reasoning` et `review_reasoning` à `inherit` (low), `typecheck_after_edits: false` ;
+  - `loop.py` : `SINGLE_STEPS = 5`, et `run_command` n'est plus compté dans le rappel de regroupement ;
+  - `verifier.py` : `MAX_REVIEW_FILES = 12` ;
+  - `tests/test_reasoning_levels.py` : attend `inherit` dans le profil livré.
+- **Gardé** des v1.53 et v1.54 :
+  - les paliers d'arrêt : un round à 90 % ou plus arrête tout de suite, et à partir de 80 % la réparation s'arrête après 2 rounds sans amélioration ;
+  - 12 rounds au maximum et l'échéance douce de 3 h ;
+  - le retour au meilleur round après une baisse de plus de 25 % ;
+  - la livraison du meilleur round. Le reste de la v1.50 est inchangé.
+- **Vérifications :** suite de l'archive, 270 tests OK. Deux modules ne s'importent pas parce que `scripts/evaluate.py` n'est pas dans le zip, déjà le cas avant.
+- **Usage :** comparer la v1.50.1 et la v1.54 isole l'effet du raisonnement high et de la réduction d'appels. Comparer la v1.50 et la v1.50.1 isole celui des arrêts.
+- **Statut :** `outputs/agentnewv1.50.1.zip` (variante ; la version actuelle reste la v1.54).

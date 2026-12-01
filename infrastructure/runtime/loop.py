@@ -1,6 +1,7 @@
 """Owned async conversation loop; no numbered stages and no automatic acceptance."""
 
 import asyncio
+import re
 from dataclasses import asdict, dataclass
 import json
 
@@ -31,6 +32,44 @@ LOOKING_NOTICE = ('{steps} steps in a row without writing a file. Reading more d
     'write_files (several files in one call), from what you already know, then continue with the next feature.')
 
 
+# Real runs made 1.0-1.2 tool calls per response; every response resends the whole conversation (55-67K
+# tokens) and spends ~1,750 reasoning tokens, so single-call steps multiply both time and tokens.
+SINGLE_STEPS = 3
+BATCHABLE = {'read_file', 'read_files', 'read_artifact', 'search_text', 'list_files', 'find_symbol', 'apply_patch',
+    'edit_file', 'write_file', 'write_files', 'http_request', 'database_query', 'process_logs', 'run_command'}
+SINGLE_NOTICE = ('Your last {steps} responses each made a single tool call. Every response resends the whole '
+    'conversation, so one call per response multiplies time and tokens. In your next response, issue together every '
+    'call you already know you need: read_files for all the files you will read, one apply_patch with all your '
+    'edits across files, write_files for several new files, one run_command chaining shell commands with &&.')
+# After a response that edited code, the host runs the TypeScript check once and adds it to the last result:
+# on full-Arcbench 12306 (v1.39) 145 of 362 tool calls were run_command, each its own request (~74 K input
+# tokens), mostly to compile after an edit.
+CODE_EDIT = re.compile(r'\.(?:tsx?|jsx?|mts|cts)\b')
+EDIT_TOOLS = {'write_file', 'write_files', 'apply_patch', 'edit_file'}
+TYPECHECK_SECONDS = 120
+
+
+def edits_code(call, result):
+    return call.name in EDIT_TOOLS and not result.error and bool(CODE_EDIT.search(call.arguments or ''))
+
+
+def typecheck_summary(evidence):
+    """The check's verdict in a few lines: passed, or the first errors of each failing project."""
+    if evidence.get('status') == 'passed':
+        return {'status': 'passed', 'note': 'TypeScript check run by the host after your edits: no need to run tsc '
+            'or the build yourself to check types.'}
+    errors = [f"{part['project']}: {part.get('output_tail', '')}"[:1200]
+        for part in (evidence.get('summary') or {}).get('projects', []) if part.get('status') != 'passed']
+    return {'status': evidence.get('status', 'failed'), 'errors': errors[:2], 'note': 'TypeScript check run by the '
+        'host after your edits; fix these errors (no need to run tsc yourself).'}
+
+
+VERIFY_STEPS = 60  # requests of the agent after an acceptance round before it is reminded to run another
+VERIFY_NOTICE = ('You have made {steps} requests since acceptance round {round} ({passed} tests passed then) without '
+    'running the tests again. A long repair without a round hides regressions (real run: 198 requests later, 21 '
+    'tests that passed no longer did). Call run_acceptance_tests now, then continue with what still fails.')
+
+
 class AgentLoop:
     def __init__(self, state, model, tools, profile):
         self.state, self.model, self.tools, self.profile = state, model, tools, profile
@@ -42,14 +81,44 @@ class AgentLoop:
         self.budget = Budget(state, profile.max_requests, profile.budget)
         self.progress = ProgressMonitor(profile.budget.stagnation_repeats)
         self.looking = 0
+        self.single = 0  # Responses in a row with one batchable tool call.
+        self.verify_reminded = None  # Round whose reminder was given (one per round).
         self.limit = None
+        self.refusal_recovered = False  # One compaction-and-retry after a provider 400 per session.
         tools.budget = self.budget
         self.on_event = self.on_save = None  # Persistence hooks set by the session owner.
+
+    def verify_notice(self):
+        """Once per acceptance round: many requests since that round and no new one."""
+        rounds = getattr(self.state, 'verifications', None) or []
+        if not rounds or not getattr(self.tools, 'acceptance_runner', None):
+            return None
+        last = rounds[-1]
+        steps = self.state.lead_requests() - (last.get('requests') or 0)
+        if steps < VERIFY_STEPS or self.verify_reminded == last.get('round'):
+            return None
+        self.verify_reminded = last.get('round')
+        self.emit('verify_reminder', steps=steps, round=last.get('round'))
+        return VERIFY_NOTICE.format(steps=steps, round=last.get('round'), passed=last.get('passed', 0))
 
     def emit(self, kind, **data):
         self.events.append(AgentEvent(kind, self.state.id, data))
         if self.on_event:
             self.on_event(kind, data)
+
+    async def _typecheck(self):
+        """The host's TypeScript check of the current sources (cached per revision); None when unavailable."""
+        checks = getattr(self.tools, 'checks', None)
+        if checks is None:
+            return None
+        try:
+            with self.budget.timed('tools'):
+                evidence = await asyncio.wait_for(checks.run('typecheck'), TYPECHECK_SECONDS)
+        except Exception:   # Advisory: a check that cannot run never stops the turn.
+            return None
+        if evidence.get('status') not in {'passed', 'failed'}:
+            return None
+        return typecheck_summary(evidence)
 
     def cancel(self):
         if self._active is not None:
@@ -80,6 +149,12 @@ class AgentLoop:
                     self.budget.exhausted = self.budget.exhausted or 'model_requests'
                     self.emit('error', code='request_limit')
                     break
+                if self.budget.past_deadline():
+                    # The soft deadline: what this turn did stays; the host delivers the best verified round.
+                    self.state.status, self.limit = 'budget_exceeded', 'deliver_after_seconds'
+                    self.budget.exhausted = self.budget.exhausted or 'deliver_after_seconds'
+                    self.emit('error', code='deadline')
+                    break
                 pruned = self.context.prune()
                 if pruned:
                     self.budget.pruned['passes'] += 1
@@ -96,7 +171,20 @@ class AgentLoop:
                     break
                 self.budget.reserve_request('main')
                 with self.budget.timed('model.main'):
-                    response = await self.model.respond(list(self.state.messages), self.tools.schemas())
+                    try:
+                        response = await self.model.respond(list(self.state.messages), self.tools.schemas())
+                    except ProviderError as error:
+                        # A 400 refuses the conversation itself; sending it unchanged is refused again (real run:
+                        # two 400s ended the run after one verification round). Compact once, then retry.
+                        if getattr(error, 'status', None) != 400 or self.refusal_recovered:
+                            raise
+                        self.refusal_recovered = True
+                        compacted = self.context.compact(force=True)
+                        self.emit('provider_refused', message=str(error)[:400], compacted=bool(compacted))
+                        if not compacted:
+                            raise
+                        self.budget.reserve_request('main')
+                        response = await self.model.respond(list(self.state.messages), self.tools.schemas())
                 self.state.usage.append(response.usage)
                 self.budget.record_usage(response.usage)
                 self.emit('usage', **asdict(response.usage))
@@ -134,12 +222,25 @@ class AgentLoop:
                         self.looking = 0
                 elif pending:
                     self.looking = 0
+                verify = self.verify_notice()
+                if verify:
+                    nudge = f'{nudge} {verify}' if nudge else verify
+                if len(pending) == 1 and pending[0].name in BATCHABLE:
+                    self.single += 1
+                    if self.single >= SINGLE_STEPS:
+                        self.single = 0
+                        notice = SINGLE_NOTICE.format(steps=SINGLE_STEPS)
+                        nudge = f'{nudge} {notice}' if nudge else notice
+                        self.emit('single_calls', steps=SINGLE_STEPS)
+                elif pending:
+                    self.single = 0
                 if content:
                     self.emit('text', content=content)
                 if not pending:
                     self.state.status = 'proposed'
                     self.emit('final', content=content, accepted=False)
                     break
+                edited = False
                 while pending and not stagnated:
                     # Yield between groups so cancellation prevents subsequent effects.
                     await asyncio.sleep(0)
@@ -180,6 +281,13 @@ class AgentLoop:
                             self.emit('stagnation', call_id=call.id, name=call.name)
                             result = ToolResult(result.call_id, result.name, result.value,
                                 (result.error + ' | ' if result.error else '') + verdict)
+                        edited = edited or edits_code(call, result)
+                        if edited and len(pending) == 1 and getattr(self.profile, 'typecheck_after_edits', False):
+                            checked = await self._typecheck()
+                            if checked:
+                                value = {**result.value, 'typecheck': checked} if isinstance(result.value, dict) \
+                                    else {'result': result.value, 'typecheck': checked}
+                                result = ToolResult(result.call_id, result.name, value, result.error)
                         if nudge and len(pending) == 1:
                             # On the last observation of the step, where the model reads next.
                             value = {**result.value, 'host_notice': nudge} if isinstance(result.value, dict) \

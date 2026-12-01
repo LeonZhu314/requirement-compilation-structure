@@ -57,8 +57,8 @@ export function registerApis(app: Express, connection: Database.Database): void 
 - `form.tsx`: `TextField`, `SelectField`, `RadioGroup`, `Checkbox`, `FormError`, `SubmitButton`.
   Each control's accessible name is exactly its `label`, so pass the label text as the
   requirement writes it; a `TextField`'s placeholder is its label unless you pass `placeholder`.
-  `RadioGroup` is a `<fieldset>` named by its `<legend>`. Show a failed submission in one `<FormError message={...} />`
-  (the form's only `role="alert"`). `PasswordField label="Password" toggle={{ show: "Show password", hide:
+  `RadioGroup` is a `<fieldset>` named by its `<legend>`. A field's `error` is its `role="alert"`, next to it; show a failed
+  submission in `<FormError message={...} />` only when no field message explains it (one alert at a time). `PasswordField label="Password" toggle={{ show: "Show password", hide:
   "Hide password" }}` is a real `<input type="password">` (tests check its type) whose button switches it to text.
   An `<input type="date">` is not a textbox: use `DateField` when tests type a date.
 - `clock.ts`: the same clock in the browser, synchronized with the server before the first render.
@@ -80,9 +80,14 @@ export function registerApis(app: Express, connection: Database.Database): void 
   "Lyon (LYS)", keywords: ["lyon"] }]} />` (choices as buttons named by their label, matching a
   partial entry anywhere in label, value or keywords); `<Countdown deadline={order.expiresAt} label="Time
   remaining" />` (role="timer", "MM:SS", counts down from a deadline stored by the server, so a reload
-  keeps it; `formatDuration(ms)` for the text alone).
+  keeps it; `formatDuration(ms)` for the text alone); `<MenuButton label="My account" menuLabel="Account menu">
+  <Link to="/orders">Orders</Link><button role="menuitem">Log out</button></MenuButton>` (a `role="menu"`; page
+  entries stay plain links, actions are menuitem buttons); `<Tabs label="Guide categories" names={names}
+  selected={tab} onSelect={setTab}>{content}</Tabs>` (tabs with aria-selected; the content is a `tabpanel`
+  named by its tab).
 - `layout.tsx`: `<Layout header={...} footer={...}>`; `<Section title="Order summary">` for every titled
-  part of a page (a `<section>` named by its heading: both region and heading of that title); `<NavMenu
+  part of a page (a `<section>` named by its heading: both region and heading of that title; `name="..."`
+  when the requirements name the region apart from its title); `<NavMenu
   label="Main navigation">` for every menu of links (Home, Products..., a `<nav>`); `<NamedValue label="Unit price"
   value="$25.00" />` for a value named without a role (a region; a value given role=status is an `<output>`). Tailwind CSS is configured
   (`style.css`).

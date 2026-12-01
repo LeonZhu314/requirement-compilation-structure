@@ -1,6 +1,8 @@
 """Native Chat Completions transport and a deterministic offline client."""
 
 import asyncio
+import random
+import re
 from collections import deque
 from copy import deepcopy
 from typing import Protocol
@@ -13,12 +15,52 @@ from .messages import Message, ModelResponse, ToolCall, Usage
 class ProviderError(RuntimeError):
     """Terminal transport or provider protocol error; never a file-repair observation."""
 
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def reason(error, secrets=()):
+    """The provider's own explanation, without credentials or URLs (a 400 said nothing on a real run)."""
+    body = getattr(error, 'body', None)
+    text = body.get('message') or body.get('error') or '' if isinstance(body, dict) else ''
+    if isinstance(text, dict):
+        text = text.get('message') or ''
+    text = str(text or getattr(error, 'message', '') or '')
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, '[redacted]')
+    text = re.sub(r'https?://\S+', '[url]', text)
+    text = re.sub(r'\b(?:sk|ak|key)[-_][A-Za-z0-9_-]{8,}', '[redacted]', text)
+    return ' '.join(text.split())[:300]
+
+
+TRANSIENT = re.compile(r'upstream|connection reset|connection refused|timed? ?out|temporarily|EOF', re.IGNORECASE)
+
+
+# Waits after a 429 (rate limit), on top of max_retries: about 8 minutes in all. Jitter keeps parallel requests
+# (draft pages, test generation) from coming back together.
+RATE_LIMIT_WAITS = (15, 30, 60, 120, 240)
+MAX_RATE_LIMIT_WAIT = 300
+
+
+def retry_after(error):
+    """Seconds a 429 response asks to wait (Retry-After), if it says so."""
+    headers = getattr(getattr(error, 'response', None), 'headers', None) or {}
+    try:
+        return max(0.0, float(headers.get('retry-after')))
+    except (TypeError, ValueError):
+        return None
+
 
 def retryable(error):
-    """Deadline, connection failures, throttling and server errors are retried; client errors are not."""
+    """Deadline, connection failures, throttling and server errors are retried; client errors are not, except a
+    400 that only reports a network failure upstream (real run: "Upstream HTTP 400: ... connection reset by peer")."""
     if isinstance(error, (asyncio.TimeoutError, APIConnectionError)):
         return True
     status = getattr(error, 'status_code', None) or 0
+    if status == 400 and TRANSIENT.search(reason(error)):
+        return True
     return status in {408, 409, 429} or status >= 500
 
 
@@ -72,7 +114,7 @@ class OpenAIModel:
                     arguments['reasoning_effort'] = reasoning
             else:
                 arguments['reasoning_effort'] = reasoning
-        retries = 0
+        retries = throttled = 0
         while True:
             try:
                 # The SDK timeout bounds each read, not the request: a relay that keeps the connection
@@ -85,14 +127,26 @@ class OpenAIModel:
                 break
             except (asyncio.TimeoutError, OpenAIError) as error:
                 status = getattr(error, 'status_code', None)
-                if retryable(error) and retries < cfg.max_retries:
+                if status == 429 and throttled < len(RATE_LIMIT_WAITS):
+                    # A throttled provider recovers in minutes, not seconds: on Arcbench (v1.49) three attempts
+                    # within 6 s ended a run at minute 6, while the draft's parallel requests were throttled.
+                    wait = retry_after(error)
+                    wait = RATE_LIMIT_WAITS[throttled] if wait is None else wait
+                    throttled += 1
+                    retries += 1
+                    await asyncio.sleep(min(wait, MAX_RATE_LIMIT_WAIT) * random.uniform(1.0, 1.25))
+                    continue
+                if retryable(error) and retries - throttled < cfg.max_retries:
                     retries += 1
                     await asyncio.sleep(min(2 ** retries, 30))
                     continue
                 # SDK exception text can contain credentials, URLs or response bodies.
                 name = 'DeadlineExceeded' if isinstance(error, asyncio.TimeoutError) else type(error).__name__
-                raise ProviderError(f'{name} (status={status}, attempts={retries + 1}); check endpoint, credentials '
-                    'and native-tool support') from None
+                # Only a 400 explains the request itself; other bodies (401, 403...) may echo credentials.
+                said = reason(error, (cfg.api_key, getattr(self.client, 'api_key', ''))) if status == 400 else ''
+                raise ProviderError(f'{name} (status={status}, attempts={retries + 1})'
+                    + (f': {said}' if said else '; check endpoint, credentials and native-tool support'),
+                    status) from None
         try:
             choice = response.choices[0]
             message = choice.message

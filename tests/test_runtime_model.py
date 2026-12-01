@@ -72,6 +72,40 @@ class ModelTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await model.aclose()
 
+    async def test_a_rate_limit_is_waited_out_beyond_the_ordinary_retries(self):
+        from infrastructure.runtime import model as module
+        calls = []
+        def handle(request):
+            calls.append(request)
+            if len(calls) <= 2:
+                return httpx.Response(429, headers={'retry-after': '0'}, json={'error': {'message': 'slow down'}})
+            return httpx.Response(200, json={'id': 'r', 'object': 'chat.completion', 'created': 0, 'model': 'm',
+                'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': 'done'}}]})
+        sdk = AsyncOpenAI(api_key='test-only', base_url='https://mock.invalid/v1', max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+        model = OpenAIModel(ModelSettings(max_retries=0), client=sdk)
+        try:
+            result = await asyncio.wait_for(model.respond([Message('user', 'Task')], []), 10)
+            self.assertEqual(result.content, 'done')
+            self.assertEqual(len(calls), 3)                     # Two 429 waited out although max_retries is 0.
+        finally:
+            await model.aclose()
+        calls.clear()
+        saved = module.RATE_LIMIT_WAITS
+        module.RATE_LIMIT_WAITS = (0.01, 0.01)
+        sdk = AsyncOpenAI(api_key='test-only', base_url='https://mock.invalid/v1', max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda request: calls.append(request) or httpx.Response(429, json={'error': {'message': 'no'}}))))
+        model = OpenAIModel(ModelSettings(max_retries=0), client=sdk)
+        try:
+            with self.assertRaises(ProviderError) as caught:
+                await asyncio.wait_for(model.respond([Message('user', 'Task')], []), 10)
+            self.assertIn('429', str(caught.exception))
+            self.assertEqual(len(calls), 3)                     # The waits are bounded: then the run is told.
+        finally:
+            module.RATE_LIMIT_WAITS = saved
+            await model.aclose()
+
     async def test_deadline_without_retries_is_a_provider_error(self):
         async def handle(request):
             await asyncio.sleep(60)

@@ -45,5 +45,22 @@ class SeedPayloadTest(unittest.TestCase):
         self.assertEqual(without_seed_payloads(source), source)
 
 
+class DeclaredAccountTests(unittest.TestCase):
+    def test_the_declared_account_is_seeded_besides_its_scenario_copies(self):
+        from infrastructure.runtime.requirements import account_identities, declared_accounts
+        texts = ['Scenario account identities: {"user@example.com": "user+a1@example.com"}. Use the declared login.',
+            'Scenario account identities: {"user@example.com": "user+b2@example.com"}.']
+        identities = account_identities(texts)
+        self.assertEqual(identities, {'user@example.com': {'user+a1@example.com', 'user+b2@example.com'}})
+        seeds = {'customers': {'accounts': [{'email': 'user+a1@example.com', 'password': 'Pass123!', 'name': 'Store'},
+            {'email': 'user+b2@example.com', 'password': 'Pass123!', 'name': 'Store'}]}}
+        accounts = declared_accounts(seeds, identities)['customers']['accounts']
+        self.assertEqual(len(accounts), 3)
+        self.assertIn({'email': 'user@example.com', 'password': 'Pass123!', 'name': 'Store'}, accounts)
+        # Already declared: nothing is added; no identities: unchanged.
+        self.assertEqual(len(declared_accounts(seeds, identities)['customers']['accounts']), 3)
+        self.assertEqual(declared_accounts({'a': [1]}, {}), {'a': [1]})
+
+
 if __name__ == '__main__':
     unittest.main()

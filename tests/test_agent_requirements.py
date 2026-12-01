@@ -103,7 +103,7 @@ class RequirementSessionTests(unittest.IsolatedAsyncioTestCase):
             (output / 'frontend/src').mkdir(parents=True)
             (output / 'frontend/src/App.tsx').write_text('existing custom page')
             model = ScriptedModel([ModelResponse('First'), ModelResponse('Followup')])
-            async with ApplicationAgent(output, input_dir=source, model=model, profile=load_profile(environment={})) as agent:
+            async with ApplicationAgent(output, input_dir=source, model=model, profile=replace(load_profile(environment={}), draft=False)) as agent:
                 self.assertFalse(model.requests)
                 await agent.run()
                 await agent.run('Keep the original navigation')
@@ -122,7 +122,7 @@ class RequirementSessionTests(unittest.IsolatedAsyncioTestCase):
             source.mkdir()
             (source / 'requirements.yaml').write_text('id: R\ndescription:\n  image:\n    - id: I\n      reference: ref.png\n')
             Image.new('RGB', (10, 10), 'blue').save(source / 'ref.png')
-            profile = replace(load_profile(environment={}), image_mode='fallback')
+            profile = replace(load_profile(environment={}), image_mode='fallback', draft=False)
             model = ScriptedModel([ModelResponse('No image needed')])
             vision = ScriptedModel([ModelResponse('A blue rectangle')])
             async with ApplicationAgent(root / 'app', input_dir=source, model=model, profile=profile) as agent:

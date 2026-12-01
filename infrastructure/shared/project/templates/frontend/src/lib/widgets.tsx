@@ -4,6 +4,30 @@ import { useNow } from "./clock";
 // Interactive pieces whose accessible structure tests rely on: the role, the name and the state
 // attributes are fixed here once, so a page only passes the texts the requirement gives.
 
+
+/** Tabs: role="tablist" named by `label`, one role="tab" button per name with aria-selected, and the
+ *  selected tab's content in a role="tabpanel" named by that tab (tests read getByRole('tabpanel', { name })).
+ *  `selected`/`onSelect` keep the choice in the page state or the URL, so a link can open a given tab. */
+export function Tabs({ label, names, selected, onSelect, children, className }:
+    { label: string; names: string[]; selected: string; onSelect: (name: string) => void; children: ReactNode;
+      className?: string }) {
+  const id = useId();
+  const index = Math.max(0, names.indexOf(selected));
+  return (
+    <div className={className}>
+      <div role="tablist" aria-label={label} className="mb-3 flex flex-wrap gap-2 border-b border-gray-200">
+        {names.map((name, position) => (
+          <button key={name} type="button" role="tab" id={`${id}-tab-${position}`} aria-selected={position === index}
+            aria-controls={`${id}-panel`} onClick={() => onSelect(name)}
+            className={(position === index ? "border-b-2 border-blue-600 text-blue-700 " : "text-gray-600 ")
+              + "px-3 py-2 text-sm font-medium"}>{name}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${index}`}>{children}</div>
+    </div>
+  );
+}
+
 /** A modal dialog: role="dialog" named by its title, focused on open, closed by Escape. */
 export function Dialog({ title, onClose, children, className }:
     { title: string; onClose?: () => void; children: ReactNode; className?: string }) {
@@ -143,3 +167,33 @@ export function Countdown({ deadline, label = "Time remaining", onExpire, classN
   }, [left, onExpire]);
   return <span role="timer" aria-label={label} className={className}>{formatDuration(left)}</span>;
 }
+
+/** A button that opens a menu (an account menu, a user menu): role="menu" named by `menuLabel` holding
+ *  `children`: a plain <a>/<Link> for an entry that opens a page (no role: it stays a link), a
+ *  <button role="menuitem"> for an action such as Log out. Closes on Escape, on an outside click and once an entry
+ *  is chosen. */
+export function MenuButton({ label, children, menuLabel, className }:
+    { label: ReactNode; children: ReactNode; menuLabel?: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: Event) => { if (box.current && !box.current.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  return (
+    <div ref={box} className={className ?? "relative inline-block"}>
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{label}</button>
+      {open ? (
+        <div role="menu" aria-label={menuLabel} onClick={() => setOpen(false)}
+          className="absolute right-0 z-30 mt-1 flex min-w-[10rem] flex-col rounded border border-gray-200 bg-white py-1 shadow-lg">
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+

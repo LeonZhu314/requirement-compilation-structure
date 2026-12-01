@@ -72,6 +72,7 @@ def decompose(report):
         'input_tokens': tokens.get('input'), 'output_tokens': tokens.get('output'),
         'cached_input_tokens': tokens.get('cached_input'), 'cached_input_ratio': tokens.get('cached_input_ratio'),
         'reasoning_tokens': tokens.get('reasoning_output'),
+        'usage_by_kind': tokens.get('by_kind') or {},
         'output_tokens_per_model_second': round(tokens['output'] / timing['model_seconds'], 1)
             if tokens.get('output') and timing.get('model_seconds') else None,
         'total_tokens': tokens.get('total'), 'requests_without_usage': tokens.get('requests_without_usage'),
@@ -103,7 +104,10 @@ def one_line(facts):
         f'wall {show(facts["wall_seconds"], "s")} = model {show(facts["model_seconds"], "s")} + tools '
         f'{show(facts["tools_seconds"], "s")} + verification {show(facts["verification_seconds"], "s")}'
         + (f' ({stages})' if stages else '') + f' + other {show(facts["other_seconds"], "s")} | '
-        f'verification rounds {show(facts["verification_rounds"])}, failed {show(facts["failed_verification_rounds"])}')
+        f'verification rounds {show(facts["verification_rounds"])}, failed {show(facts["failed_verification_rounds"])}'
+        # Where the output (and so the model time) goes, by kind of request.
+        + ''.join(f' | {kind}: {entry["requests"]} req, out {show(entry["output"])} (reasoning {show(entry["reasoning"])})'
+            for kind, entry in (facts.get('usage_by_kind') or {}).items()))
 
 
 def share(part, whole):

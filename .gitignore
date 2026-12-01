@@ -9,6 +9,7 @@ docs/
 !/scripts/package.py
 !/scripts/evaluate.py
 !/scripts/analyze_run.py
+!/scripts/probe_reasoning.py
 
 AGENTS.md
 .agent-state/

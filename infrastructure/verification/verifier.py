@@ -31,6 +31,20 @@ CANDIDATE, INTEGRITY = 'candidate', 'integrity_violation'
 TEST_CALL = re.compile(r'\btest(?:\.only)?\s*\(')
 SERVICE = 'host-verification'
 REVIEW_SECONDS = 180
+# Generated test files reviewed per round at most. Full-Arcbench 12306: 59 then 64 files reviewed (112 requests,
+# 3 min per round) for 13 corrections; most failures were missing features, not wrong tests.
+MAX_REVIEW_FILES = 8   # 12 until v1.51; reviews reason high since v1.52
+
+
+def review_selection(suspects, tests, attempts, limit=MAX_REVIEW_FILES):
+    """At most `limit` failing generated files to review: the least reviewed first, then files where only part of
+    the tests fail (more often a wrong test than a missing feature), then the fewest failures."""
+    if len(suspects) <= limit:
+        return list(suspects)
+    failing = {relative: sum(t['file'] == relative and t['status'] == FAILED for t in tests) for relative in suspects}
+    total = {relative: sum(t['file'] == relative for t in tests) for relative in suspects}
+    return sorted(suspects, key=lambda relative: (attempts.get(relative, 0), failing[relative] == total[relative],
+        failing[relative], relative))[:limit]
 MANIFEST_ERRORS = ('ETARGET', 'E404', 'EJSONPARSE', 'ERESOLVE', 'EUNSUPPORTEDPROTOCOL', 'EINVALIDPACKAGENAME')
 
 
@@ -42,6 +56,7 @@ def protected_snapshot(workspace):
 class HostVerifier:
     def __init__(self, tools, profile, state, budget, model, input_dir=None, *, tooling=None):
         self.tools, self.profile, self.state, self.budget, self.model = tools, profile, state, budget, model
+        self.review_model = model   # The agent may give reviews their own reasoning (acceptance.review_reasoning).
         self.settings = profile.acceptance
         self.processes, self.checks, self.registry = tools.processes, tools.checks, tools.coverage
         self.tooling = tooling or PlaywrightTooling(state.state_directory.parent / '_tooling')
@@ -100,6 +115,8 @@ class HostVerifier:
                 ('round', 'clean_state', 'status', 'stage', 'source_revision', 'evidence', 'fingerprint', 'seconds')},
                 # Progress facts: a repair loop that no longer adds passing tests is stopped.
                 'passed': (acceptance.get('counts') or {}).get('passed', 0),
+                # Tests counted (disputed ones set aside): the share passed decides the near-done stop.
+                'total': sum((acceptance.get('counts') or {}).get(key, 0) for key in ('passed', 'failed', 'other')),
                 # The lead's requests: parallel sub-sessions must not end a repair loop that still progresses.
                 'requests': self.state.lead_requests(),
                 'failing': sorted({sid for failure in report['failures'] for sid in failure.get('covers') or []}),
@@ -200,6 +217,9 @@ class HostVerifier:
         await self._acceptance(report, clean_state)
         if report['status'] in {ENVIRONMENT, INTEGRITY}:
             return
+        # 5b. Deterministic structure findings while the application still runs; they never decide acceptance.
+        if self.settings.structure_check:
+            await self._structure(report)
         # 6. Visual conformance is a separate dimension, measured on the full round.
         # By default only a clean round; visual=True also on a passing incremental round, False never.
         wanted = clean_state if visual is None else (visual and (clean_state or report['status'] is None))
@@ -254,13 +274,14 @@ class HostVerifier:
         if suspects and not any(t['status'] == PASSED for t in tests) and self.rounds < 2:
             self._say('no test passed: generated tests are not reviewed this round')
             suspects = []
+        suspects = review_selection(suspects, tests, self.suite.review_attempts)
         if suspects:
             # Independent files: reviewed at once, then the corrected ones rerun together.
             self._say(f'reviewing {len(suspects)} failing generated test files')
 
             async def review(relative):
                 failing = [t for t in tests if t['file'] == relative and t['status'] == FAILED]
-                return relative, await self.suite.review(self.model, self.budget, relative, failing, self._compile)
+                return relative, await self.suite.review(self.review_model, self.budget, relative, failing, self._compile)
             corrected = []
             # A review that hangs on the provider no longer holds the round (real run: 6 minutes,
             # every round, for a few requests that timed out and were retried).
@@ -289,7 +310,8 @@ class HostVerifier:
         # kept a correct application in repair for 87 minutes).
         disputed = []
         for test in tests:
-            if test['status'] == FAILED and test['origin'] == 'generated' and self.suite.dispute(test['file']):
+            if test['status'] == FAILED and test['origin'] == 'generated' \
+                    and self.suite.dispute(test['file'], test['errors']):
                 test['status'] = DISPUTED
                 disputed.append(test)
         complete = files == specs
@@ -323,9 +345,12 @@ class HostVerifier:
             for test in failed:
                 report['failures'].append({'stage': 'acceptance', 'key': test['key'], 'title': test['title'],
                     'covers': test['covers'], 'origin': test['origin'], 'status': test['status'], 'errors': test['errors'],
-                    'page_alerts': test.get('alerts', []), 'page': test.get('page')})
+                    'page_alerts': test.get('alerts', []), 'page': test.get('page'),
+                    'stated': self.suite.stated_missing(test['file'], test['errors'])
+                        if test['origin'] == 'generated' else []})
             for error in result['errors']:
                 report['failures'].append({'stage': 'acceptance', 'key': 'suite-error', 'errors': [error]})
+            report['role_conflicts'] = self.suite.role_conflicts()
         if not complete and status == PASSED:
             report['focus_only'] = True
 
@@ -349,7 +374,7 @@ class HostVerifier:
             if not failing:
                 answers.append({'scenario': scenario, 'outcome': 'its test did not fail in the last round'})
                 continue
-            tasks.append((scenario, relative, asyncio.ensure_future(self.suite.review(self.model, self.budget,
+            tasks.append((scenario, relative, asyncio.ensure_future(self.suite.review(self.review_model, self.budget,
                 relative, failing, self._compile, claim=reason))))
         if tasks:
             await asyncio.wait([task for _, _, task in tasks], timeout=REVIEW_SECONDS)
@@ -401,6 +426,39 @@ class HostVerifier:
         finally:
             await browser.aclose()
         return {'declared_pages': pages, 'accessibility_snapshots': snapshots}
+
+    async def _structure(self, report):
+        """Stated roles the sources contradict and duplicate names on the pages (structure.py), once per
+        source revision. A failure of the check itself is recorded, never reported as a defect."""
+        from .structure import crawl_findings, stated_names, static_findings
+        revision = self.processes.mirror.revision()
+        cached = getattr(self, '_structure_cache', None)
+        if cached and cached[0] == revision:
+            findings, pages = cached[1], cached[2]
+        else:
+            catalog = self.tools.catalog
+            contract = catalog.interface_contract() if catalog else {}
+            try:
+                findings, pages = static_findings(self.tools.context.workspace, contract,
+                    getattr(catalog, 'source', '') if catalog else ''), 0
+            except Exception as error:   # Advisory as well: a defect of the check never ends the round.
+                findings, pages = [], 0
+                report['structure_error'] = f'{type(error).__name__}: {error}'[:300]
+            browser = BrowserSession(self.processes, self.tools.artifacts)
+            try:
+                found, pages = await crawl_findings(browser, self.base_url, stated_names(contract))
+                findings += found
+            except EnvironmentUnavailable as error:
+                report['structure_error'] = str(error)[:300]
+            except Exception as error:   # The check is advisory: its own defect never ends the round.
+                report['structure_error'] = f'{type(error).__name__}: {error}'[:300]
+            finally:
+                await browser.aclose()
+            self._structure_cache = (revision, findings, pages)
+        report['structure'] = findings
+        report['stages'].append({'stage': 'structure', 'status': FAILED if findings else PASSED,
+            'seconds': self._lap('structure'), 'findings': len(findings), 'pages': pages})
+        self._say(f'structure: {len(findings)} findings on {pages} pages')
 
     async def _visual(self, report):
         revision = self.processes.mirror.revision()
@@ -503,7 +561,7 @@ class HostVerifier:
                 model = self.tools.vision_factory(self.profile.vision)
                 judged, usage = await visual.review(model, *files[0], *files[1])
                 self.state.usage.append(usage)
-                self.budget.record_usage(usage)
+                self.budget.record_usage(usage, 'visual_review')
                 if judged:
                     # The model judges text and structure; broken resources stay divergent.
                     status = DIVERGENT if broken else judged['verdict']
